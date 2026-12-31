@@ -10,8 +10,11 @@ import sys
 
 CATALOG = pathlib.Path(__file__).resolve().parents[3] / "src/studio/editor/catalog/fields.csv"
 SIZES = {"u8": 1, "s16": 2, "s32": 4}
-LEVELS = {"확인": "모두 일치", "부분 확인": "명 어긋남", "정적 근거만": "", "추정": ""}
-METHOD = re.compile(r"없음|같음|환산|(잠재|조합):0x[0-9a-f]{3}")
+# The most a comparison result allows; tests/studio/live/fields.py says what each means.
+LEVELS = {"값 일치": ("확인",), "식 일치": ("확인",), "순서만 일치": ("부분 확인",),
+          "불완전": ("부분 확인",), "어긋남": ("정적 근거만",), "표본 부족": ("정적 근거만",),
+          "내보내기에 없음": ("정적 근거만", "추정")}
+METHOD = re.compile(r"없음|같음|역순|일반식|능력치식|(잠재|조합):0x[0-9a-f]{3}")
 RECORD = 0x1500
 
 
@@ -29,7 +32,7 @@ def problems(rows):
             yield f"{name}: writing is not approved"
         if row["공개 구분"] not in ("공개", "숨김") or not row["검증 빌드"]:
             yield f"{name}: visibility or build missing"
-        if row["확인 수준"] not in LEVELS or LEVELS[row["확인 수준"]] not in row["대조 결과"]:
+        if row["확인 수준"] not in LEVELS.get(row["대조 결과"].partition(":")[0], ()):
             yield f"{name}: level does not follow from the comparison"
         if not METHOD.fullmatch(row["대조 방법"]) or \
                 (row["대조 방법"] == "없음") != (row["내보내기 열"] == ""):
@@ -60,7 +63,7 @@ def main():
     if len(list(problems(rows + [good]))) != known:
         found.append("a correct line was refused")
     for change in ({"쓰기 허용": "예"}, {"복구 검증": "검증"}, {"위치": "0x14ff"},
-                   {"위치": rows[0]["위치"]}, {"확인 수준": "확인"}, {"대조 방법": "모름"},
+                   {"위치": rows[0]["위치"]}, {"확인 수준": "추정"}, {"대조 결과": "모두 일치"}, {"대조 방법": "모름"},
                    {"검증 빌드": ""}, {"필드": rows[0]["필드"]}):
         if len(list(problems(rows + [dict(good, **change)]))) <= known:
             found.append(f"not noticed: {change}")
