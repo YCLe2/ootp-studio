@@ -1,0 +1,455 @@
+/* Offline only: mock provider and local socketpairs, no game or listener. */
+#include "studio/shared/connection/readonly.h"
+
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); \
+            exit(1); \
+        } \
+    } while (0)
+
+enum { ORG = 10, AFFILIATE = 55, ROSTER_REQUEST = 36, RESPONSE_HEADER = 16 };
+
+static const StudioReadonlyPlayer world[] = {
+    {101, ORG, 19950704, false, false},
+    {201, AFFILIATE, 20030115, false, false},
+    {102, ORG, 20000229, false, false},
+    {104, ORG, 19900101, true, false},
+    {105, ORG, 19900101, false, true},
+    {0, ORG, 19900101, false, false},
+    {-7, ORG, 19900101, false, false},
+    {301, 20, 19900101, false, false},
+    {106, 0, 19900101, true, false}, /* free agent without a team */
+    {103, ORG, 19991231, false, false}
+};
+
+typedef struct {
+    StudioReadonlyContext context, later; /* later: second read, if changes */
+    bool changes, endless;
+    unsigned fail_context_at, fail_player_at; /* 1-based call number */
+    int close_fd;                             /* closed during first read */
+    const StudioReadonlyPlayer *players;
+    size_t player_count;
+    unsigned context_calls, player_calls;
+} Mock;
+
+static bool mock_context(void *user, StudioReadonlyContext *out)
+{
+    Mock *mock = user;
+    mock->context_calls++;
+    if (mock->close_fd >= 0) {
+        close(mock->close_fd);
+        mock->close_fd = -1;
+    }
+    *out = mock->changes && mock->context_calls > 1 ? mock->later : mock->context;
+    return mock->context_calls != mock->fail_context_at;
+}
+
+static StudioReadonlyNext mock_player(void *user, uint32_t index,
+                                      StudioReadonlyPlayer *out)
+{
+    Mock *mock = user;
+    mock->player_calls++;
+    if (mock->player_calls == mock->fail_player_at)
+        return STUDIO_READONLY_NEXT_ERROR;
+    if (mock->endless) {
+        *out = world[7]; /* Never on the managed team. */
+        return STUDIO_READONLY_NEXT_PLAYER;
+    }
+    if (index >= mock->player_count)
+        return STUDIO_READONLY_NEXT_END;
+    *out = mock->players[index];
+    return STUDIO_READONLY_NEXT_PLAYER;
+}
+
+static Mock new_mock(void)
+{
+    Mock mock = {
+        .context = {
+            .eligibility = {
+                STUDIO_BUILD_CONFIRMED, STUDIO_SESSION_OFFLINE_SINGLE_PLAYER,
+                STUDIO_SAVE_LOADED, STUDIO_TEAM_MLB_CLUB,
+                STUDIO_PARENT_CONFIRMED_MLB, STUDIO_START_MODERN_STANDARD,
+                STUDIO_LEAGUE_MODERN_MLB
+            },
+            .identity = {UINT64_C(0x8000000100000002), ORG, ORG, 20280229}
+        },
+        .close_fd = -1,
+        .players = world,
+        .player_count = sizeof world / sizeof world[0]
+    };
+    mock.later = mock.context;
+    return mock;
+}
+
+static void set_affiliate(StudioReadonlyContext *context)
+{
+    context->eligibility.team = STUDIO_TEAM_MLB_AFFILIATE;
+    context->identity.team_id = AFFILIATE;
+}
+
+static StudioReadonlyEngine start(Mock *mock)
+{
+    StudioReadonlyEngine engine;
+    StudioReadonlyProvider provider = {mock, mock_context, mock_player};
+    CHECK(studio_readonly_start(&engine, &provider));
+    CHECK(mock->context_calls == 0 && mock->player_calls == 0);
+    return engine;
+}
+
+static StudioReadonlyRequest roster_for(const Mock *mock, uint32_t limit)
+{
+    StudioReadonlyRequest request = {
+        STUDIO_READONLY_ROSTER, mock->context.identity, limit
+    };
+    return request;
+}
+
+/* Runs one request on a fresh connection with fresh counters. */
+static StudioReadonlyReply ask(Mock *mock, StudioReadonlyRequest request)
+{
+    static const StudioReadonlyReply empty;
+    StudioReadonlyReply reply;
+    int fd[2];
+    mock->context_calls = mock->player_calls = 0;
+    StudioReadonlyEngine engine = start(mock);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(studio_readonly_client_send(fd[0], &request));
+    CHECK(studio_readonly_serve(&engine, fd[1]));
+    CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
+    close(fd[0]);
+    close(fd[1]);
+    if (reply.code != STUDIO_READONLY_OK)
+        CHECK(reply.identity.generation == 0 && reply.identity.team_id == 0 &&
+              reply.count == 0 && !reply.truncated &&
+              memcmp(reply.players, empty.players, sizeof reply.players) == 0);
+    return reply;
+}
+
+static StudioReadonlyReply ask_status(Mock *mock)
+{
+    StudioReadonlyRequest request = {.command = STUDIO_READONLY_STATUS};
+    return ask(mock, request);
+}
+
+/* Captures the bytes the client helper writes for a request. */
+static size_t encode(StudioReadonlyRequest request, uint8_t *out, size_t size)
+{
+    int fd[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(studio_readonly_client_send(fd[0], &request));
+    ssize_t n = recv(fd[1], out, size, 0);
+    CHECK(n > 0);
+    close(fd[0]);
+    close(fd[1]);
+    return (size_t)n;
+}
+
+static void test_normal(void)
+{
+    Mock mock = new_mock();
+    StudioReadonlyReply reply = ask_status(&mock);
+    CHECK(reply.code == STUDIO_READONLY_OK);
+    CHECK(reply.identity.generation == mock.context.identity.generation);
+    CHECK(reply.identity.organization_id == ORG && reply.identity.team_id == ORG);
+    CHECK(reply.identity.date == 20280229);
+    CHECK(mock.context_calls == 1 && mock.player_calls == 0);
+
+    StudioReadonlyRequest request = roster_for(&mock, 3);
+    request.identity = reply.identity;
+    reply = ask(&mock, request);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 3 && !reply.truncated);
+    CHECK(reply.players[0].player_id == 101 && reply.players[1].player_id == 102 &&
+          reply.players[2].player_id == 103);
+    CHECK(reply.players[1].birth_date == 20000229);
+    CHECK(mock.context_calls == 2 && mock.player_calls == mock.player_count + 1);
+
+    set_affiliate(&mock.context);
+    CHECK(ask_status(&mock).identity.team_id == AFFILIATE);
+    reply = ask(&mock, roster_for(&mock, 10));
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 1);
+    CHECK(reply.players[0].player_id == 201 && reply.identity.organization_id == ORG);
+}
+
+static void test_limits(void)
+{
+    static StudioReadonlyPlayer many[STUDIO_READONLY_MAX_ROWS + 5];
+    Mock mock = new_mock();
+    StudioReadonlyReply reply = ask(&mock, roster_for(&mock, 2));
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2 && reply.truncated);
+
+    for (size_t i = 0; i < sizeof many / sizeof many[0]; i++) {
+        many[i] = world[0];
+        many[i].player_id = (int32_t)i + 1;
+    }
+    mock.players = many;
+    mock.player_count = sizeof many / sizeof many[0];
+    reply = ask(&mock, roster_for(&mock, STUDIO_READONLY_MAX_ROWS));
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.truncated);
+    CHECK(reply.count == STUDIO_READONLY_MAX_ROWS);
+    CHECK(reply.players[reply.count - 1].player_id == STUDIO_READONLY_MAX_ROWS);
+
+    mock.endless = true;
+    CHECK(ask(&mock, roster_for(&mock, 2)).code == STUDIO_READONLY_SCAN_LIMIT);
+    CHECK(mock.player_calls == STUDIO_READONLY_MAX_SCAN);
+}
+
+static void expect_rejected(const uint8_t *data, size_t size,
+                            StudioReadonlyCode code)
+{
+    Mock mock = new_mock();
+    StudioReadonlyEngine engine = start(&mock);
+    uint8_t response[STUDIO_READONLY_MAX_RESPONSE];
+    int fd[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(send(fd[0], data, size, 0) == (ssize_t)size);
+    CHECK(studio_readonly_serve(&engine, fd[1]));
+    CHECK(recv(fd[0], response, sizeof response, 0) == RESPONSE_HEADER);
+    CHECK(response[8] == 0 && response[9] == code);
+    CHECK(mock.context_calls == 0 && mock.player_calls == 0);
+    close(fd[0]);
+    close(fd[1]);
+}
+
+static void test_malformed(void)
+{
+    static const struct {
+        size_t offset;
+        uint8_t value;
+        StudioReadonlyCode code;
+    } edits[] = {
+        {0, 'X', STUDIO_READONLY_BAD_MAGIC},
+        {5, 0, STUDIO_READONLY_BAD_VERSION},
+        {5, 2, STUDIO_READONLY_BAD_VERSION},
+        {7, 0, STUDIO_READONLY_BAD_COMMAND},
+        {7, 3, STUDIO_READONLY_BAD_COMMAND},
+        {7, STUDIO_READONLY_STATUS, STUDIO_READONLY_BAD_LENGTH},
+        {8, 0xff, STUDIO_READONLY_BAD_LENGTH},
+        {11, 23, STUDIO_READONLY_BAD_LENGTH},
+        {20, 0x80, STUDIO_READONLY_BAD_IDENTITY}, /* negative organization */
+        {27, 0, STUDIO_READONLY_BAD_IDENTITY},    /* team zero */
+        {28, 0xff, STUDIO_READONLY_BAD_IDENTITY}, /* impossible date */
+        {32, 1, STUDIO_READONLY_BAD_LIMIT},
+        {35, 0, STUDIO_READONLY_BAD_LIMIT}
+    };
+    Mock mock = new_mock();
+    uint8_t valid[64], data[64], response[STUDIO_READONLY_MAX_RESPONSE];
+    CHECK(encode(roster_for(&mock, 5), valid, sizeof valid) == ROSTER_REQUEST);
+    for (size_t i = 0; i < sizeof edits / sizeof edits[0]; i++) {
+        memcpy(data, valid, sizeof data);
+        data[edits[i].offset] = edits[i].value;
+        expect_rejected(data, ROSTER_REQUEST, edits[i].code);
+    }
+    expect_rejected((const uint8_t *)"ping\n", 5, STUDIO_READONLY_BAD_MAGIC);
+    expect_rejected((const uint8_t *)"{\"method\":\"status\"}", 19,
+                    STUDIO_READONLY_BAD_MAGIC);
+    CHECK(ask(&mock, roster_for(&mock, STUDIO_READONLY_MAX_ROWS + 1)).code ==
+          STUDIO_READONLY_BAD_LIMIT);
+    CHECK(mock.context_calls == 0);
+
+    /* The pure handler takes exactly one request, and needs a started engine. */
+    StudioReadonlyEngine engine = start(&mock), stopped = {0};
+    CHECK(studio_readonly_handle(&engine, valid, ROSTER_REQUEST + 1, response) ==
+          RESPONSE_HEADER);
+    CHECK(response[9] == STUDIO_READONLY_BAD_LENGTH && mock.context_calls == 0);
+    static const uint8_t cleared[STUDIO_READONLY_MAX_RESPONSE];
+    memset(response, 0xff, sizeof response);
+    CHECK(studio_readonly_handle(&stopped, valid, ROSTER_REQUEST, response) == 0);
+    CHECK(memcmp(response, cleared, sizeof response) == 0);
+    memset(response, 0xff, sizeof response);
+    CHECK(studio_readonly_handle(NULL, valid, ROSTER_REQUEST, response) == 0);
+    CHECK(memcmp(response, cleared, sizeof response) == 0);
+    memset(response, 0xff, sizeof response);
+    CHECK(studio_readonly_handle(&engine, NULL, 0, response) == 0);
+    CHECK(memcmp(response, cleared, sizeof response) == 0);
+    StudioReadonlyProvider partial = {&mock, mock_context, NULL};
+    CHECK(!studio_readonly_start(&engine, &partial));
+}
+
+static void expect_context(Mock mock, StudioReadonlyCode code)
+{
+    CHECK(ask_status(&mock).code == code && mock.player_calls == 0);
+    Mock valid = new_mock();
+    CHECK(ask(&mock, roster_for(&valid, 5)).code == code);
+    CHECK(mock.context_calls == 1 && mock.player_calls == 0);
+}
+
+static void test_denied(void)
+{
+    Mock base = new_mock(), mock = base;
+    mock.context.eligibility.session = STUDIO_SESSION_ONLINE;
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.eligibility = (StudioEligibilityInput){0};
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.identity.team_id = 0;
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock.context.identity.organization_id = 0;
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.identity.team_id = AFFILIATE; /* club that is not the org */
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.eligibility.team = STUDIO_TEAM_MLB_AFFILIATE; /* is the org */
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.identity.generation = 0;
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.context.identity.date = 20270229;
+    expect_context(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.fail_context_at = 1;
+    expect_context(mock, STUDIO_READONLY_PROVIDER_ERROR);
+}
+
+static void expect_roster(Mock mock, StudioReadonlyCode code)
+{
+    CHECK(ask(&mock, roster_for(&mock, 5)).code == code);
+    CHECK(mock.player_calls > 0);
+}
+
+static void test_changes(void)
+{
+    Mock base = new_mock(), mock;
+    base.changes = true;
+    expect_roster(base, STUDIO_READONLY_OK);
+    mock = base;
+    mock.later.identity.date = 20280301;
+    expect_roster(mock, STUDIO_READONLY_STALE);
+    mock = base;
+    set_affiliate(&mock.later);
+    expect_roster(mock, STUDIO_READONLY_STALE);
+    mock = base;
+    mock.later.identity.generation++;
+    expect_roster(mock, STUDIO_READONLY_STALE);
+    mock = base;
+    mock.later.eligibility.save = STUDIO_SAVE_NOT_LOADED;
+    expect_roster(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.fail_context_at = 2;
+    expect_roster(mock, STUDIO_READONLY_PROVIDER_ERROR);
+    mock = base;
+    mock.fail_player_at = 4; /* after rows were collected */
+    expect_roster(mock, STUDIO_READONLY_PROVIDER_ERROR);
+
+    StudioReadonlyPlayer bad_birth = {101, ORG, 20010229, false, false};
+    mock = base;
+    mock.players = &bad_birth;
+    mock.player_count = 1;
+    expect_roster(mock, STUDIO_READONLY_PROVIDER_ERROR);
+
+    /* The same save loaded again between requests invalidates the snapshot. */
+    mock = new_mock();
+    StudioReadonlyRequest old = roster_for(&mock, 5);
+    mock.context.identity.generation++;
+    CHECK(ask(&mock, old).code == STUDIO_READONLY_STALE && mock.player_calls == 0);
+    CHECK(ask(&mock, roster_for(&mock, 5)).code == STUDIO_READONLY_OK);
+}
+
+typedef struct {
+    int fd;
+    const uint8_t *data;
+    size_t size;
+} Dribble;
+
+static void *dribble(void *argument)
+{
+    const Dribble *job = argument;
+    const struct timespec pause = {0, 100000};
+    for (size_t i = 0; i < job->size; i++) {
+        CHECK(send(job->fd, job->data + i, 1, 0) == 1);
+        nanosleep(&pause, NULL);
+    }
+    return NULL;
+}
+
+static void test_transport(void)
+{
+    Mock mock = new_mock();
+    StudioReadonlyEngine engine = start(&mock);
+    StudioReadonlyRequest request = roster_for(&mock, 5);
+    StudioReadonlyReply reply;
+    uint8_t data[64], response[STUDIO_READONLY_MAX_RESPONSE];
+    pthread_t thread;
+    int fd[2];
+    size_t size = encode(request, data, sizeof data);
+
+    /* EOF anywhere inside a request: no response and no provider call. */
+    for (size_t cut = 0; cut < size; cut++) {
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+        CHECK(cut == 0 || send(fd[0], data, cut, 0) == (ssize_t)cut);
+        CHECK(shutdown(fd[0], SHUT_WR) == 0);
+        CHECK(!studio_readonly_serve(&engine, fd[1]));
+        close(fd[1]);
+        CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
+        CHECK(reply.code == STUDIO_READONLY_NO_REPLY);
+        close(fd[0]);
+    }
+    CHECK(mock.context_calls == 0 && mock.player_calls == 0);
+
+    /* Peer closes while the request is handled; SIGPIPE would kill the test. */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(studio_readonly_client_send(fd[0], &request));
+    mock.close_fd = fd[0];
+    CHECK(!studio_readonly_serve(&engine, fd[1]));
+    CHECK(mock.context_calls == 2);
+    CHECK(!studio_readonly_client_send(fd[1], &request));
+    close(fd[1]);
+
+    /* Request, then response, arriving one byte at a time. */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    Dribble job = {fd[0], data, size};
+    CHECK(pthread_create(&thread, NULL, dribble, &job) == 0);
+    CHECK(studio_readonly_serve(&engine, fd[1]));
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 3);
+    size = studio_readonly_handle(&engine, data, size, response);
+    job = (Dribble){fd[1], response, size};
+    CHECK(pthread_create(&thread, NULL, dribble, &job) == 0);
+    CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 3);
+
+    /* The client rejects a count that disagrees with the length. */
+    response[RESPONSE_HEADER + 23]++;
+    CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
+    CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
+    CHECK(reply.code == STUDIO_READONLY_NO_REPLY && reply.count == 0);
+
+    /* A bad request command fails before reading, even if the reply echoes it. */
+    data[7] = 3;
+    size = studio_readonly_handle(&engine, data, ROSTER_REQUEST, response);
+    CHECK(size == RESPONSE_HEADER && response[7] == 3);
+    CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
+    request.command = (StudioReadonlyCommand)3;
+    memset(&reply, 0xff, sizeof reply);
+    CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
+    CHECK(reply.code == STUDIO_READONLY_NO_REPLY && reply.count == 0);
+    CHECK(recv(fd[0], response, sizeof response, MSG_DONTWAIT) == (ssize_t)size);
+    close(fd[0]);
+    close(fd[1]);
+}
+
+int main(void)
+{
+    test_normal();
+    test_limits();
+    test_malformed();
+    test_denied();
+    test_changes();
+    test_transport();
+    puts("studio readonly: ok");
+    return 0;
+}
