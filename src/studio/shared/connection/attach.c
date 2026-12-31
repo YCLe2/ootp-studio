@@ -7,7 +7,6 @@
 #include "studio/shared/connection/game_host.h"
 #include "studio/shared/connection/listener.h"
 
-#include <dispatch/dispatch.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
@@ -43,34 +42,12 @@ static StudioBuildEvidence find_build(void)
     return STUDIO_BUILD_UNKNOWN;
 }
 
-typedef struct {
-    const uint8_t *request;
-    size_t request_size;
-    uint8_t *response;
-    size_t response_size;
-} Job;
-
-static void run_job(void *user)
-{
-    Job *job = user;
-    job->response_size = studio_readonly_handle(&engine, job->request,
-                                                job->request_size, job->response);
-}
-
-/* The game changes its data on the main thread, so it is read there. */
-static size_t handle_on_main(void *user, const uint8_t *request, size_t size,
-                             uint8_t response[STUDIO_READONLY_MAX_RESPONSE])
-{
-    Job job = {request, size, response, 0};
-    (void)user;
-    dispatch_sync_f(dispatch_get_main_queue(), &job, run_job);
-    return job.response_size;
-}
-
+/* Reading needs no thread of the game (game_host.h), so none is ever kept waiting,
+ * and a busy game does not delay an answer. */
 static void *serve(void *user)
 {
     const int listener = (int)(intptr_t)user;
-    while (studio_listener_serve_next(listener, handle_on_main, NULL))
+    while (studio_listener_serve_next(listener, &engine))
         continue;
     close(listener);
     return NULL;

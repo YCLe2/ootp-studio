@@ -4,6 +4,8 @@
 
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -413,6 +415,58 @@ static void test_names(void)
     }
 }
 
+static atomic_bool stop_changes;
+
+/* Moves the birth date of the first and then of the last player on by one day, so
+ * the first is never behind and at most one day ahead. Rests now and then. */
+static void *change_players(void *user)
+{
+    (void)user;
+    for (uint32_t step = 0; !atomic_load(&stop_changes); step++) {
+        const uint32_t day = step % 25000;
+        const uint32_t date = (1920 + day / 336) |
+                              (day % 28 + 1) << 16 | (day / 28 % 12 + 1) << 24;
+        atomic_store((_Atomic uint32_t *)(void *)(player[0] + 0x38), date);
+        for (volatile int i = 0; i < 300; i++)
+            continue;
+        atomic_store((_Atomic uint32_t *)(void *)(player[6] + 0x38), date);
+        if (step % 64 == 0)
+            usleep(200);
+    }
+    return NULL;
+}
+
+static int day_of(uint32_t date)
+{
+    return (int)((date / 10000 - 1920) * 336 + (date / 100 % 100 - 1) * 28 +
+                 date % 100 - 1);
+}
+
+static void test_other_thread(void)
+{
+    pthread_t thread;
+    int accepted = 0;
+    fresh();
+    const StudioReadonlyIdentity identity = status().identity;
+    atomic_store(&stop_changes, false);
+    CHECK(pthread_create(&thread, NULL, change_players, NULL) == 0);
+    for (int i = 0; i < 4000; i++) {
+        const StudioReadonlyReply reply = roster(identity);
+        if (reply.code == STUDIO_READONLY_PROVIDER_ERROR)
+            continue; /* never held still: refused, not guessed */
+        CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+        const int ahead = day_of(reply.players[0].birth_date) -
+                          day_of(reply.players[1].birth_date);
+        if (reply.players[1].birth_date == 20000226)
+            continue; /* before the first change */
+        CHECK(ahead == 0 || ahead == 1 || ahead == -24999);
+        accepted++;
+    }
+    atomic_store(&stop_changes, true);
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(accepted > 0);
+}
+
 /* The host must leave everything it reads as it was. */
 static void test_unchanged(void)
 {
@@ -440,6 +494,7 @@ int main(void)
     test_generation();
     test_bad_memory();
     test_names();
+    test_other_thread();
     test_unchanged();
     studio_game_host_stop(&host);
     puts("studio game host: ok");

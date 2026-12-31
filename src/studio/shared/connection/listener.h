@@ -18,7 +18,6 @@ int studio_listener_open(const char *path);
 
 /* Waits for one connection and serves it. False only if the listener itself
  * failed; a refused or broken client still returns true. */
-bool studio_listener_serve_next(int listener, StudioReadonlyHandler handler,
-                                void *user);
+bool studio_listener_serve_next(int listener, const StudioReadonlyEngine *engine);
 
 #endif

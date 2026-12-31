@@ -50,8 +50,7 @@ int studio_listener_open(const char *path)
     return fd;
 }
 
-bool studio_listener_serve_next(int listener, StudioReadonlyHandler handler,
-                                void *user)
+bool studio_listener_serve_next(int listener, const StudioReadonlyEngine *engine)
 {
     const struct timeval timeout = {STUDIO_LISTENER_TIMEOUT_SECONDS, 0};
     uid_t uid;
@@ -62,7 +61,7 @@ bool studio_listener_serve_next(int listener, StudioReadonlyHandler handler,
     if (getpeereid(fd, &uid, &gid) == 0 && uid == getuid() &&
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0 &&
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) == 0)
-        (void)studio_readonly_serve_with(handler, user, fd);
+        (void)studio_readonly_serve(engine, fd);
     close(fd);
     return true;
 }

@@ -1,0 +1,50 @@
+#!/bin/bash
+# Runs the game with the read-only host, and a tool that opens saves (load.c), in a clone that cannot reach the real one.
+#   isolated.sh setup <work>   clones the game (tests/live/isolate.sh) and builds the host
+#   isolated.sh start <work>   starts the clone in the background and prints its PID
+# On top of isolate.sh the internet is refused. Only this Mac's own addresses and
+# sockets inside <work> stay open, because the game does not start unless the Steam
+# client answers. Steam itself is outside the box, so compare its userdata folder
+# before and after a test. The user's saves are never copied; make test saves inside
+# the clone. Keep <work> short: a socket path has at most 103 bytes.
+set -euo pipefail
+command=${1:?setup or start}
+work=$(cd "${2:?work folder}" && pwd -P)
+cd "$(dirname "$0")/../../.."
+. tests/live/isolate.sh
+socket=$work/s
+user="Application Support/Out of the Park Developments/OOTP Baseball 27"
+
+case $command in
+setup)
+    [[ -z $(ls -A "$work") ]] || { echo "the work folder is not empty" >&2; exit 1; }
+    ((${#socket} <= 103)) || { echo "the work folder's path is too long" >&2; exit 1; }
+    isolate "$work"
+    printf '(deny network*)\n(allow network* (local unix-socket (subpath "%s")) (remote unix-socket (subpath "%s")))\n(allow network-outbound (remote ip "localhost:*"))\n(allow network-bind network-inbound (local ip "localhost:*"))\n' \
+        "$work" "$work" >> "$work/box.sb"
+    /usr/bin/nc -z -G 3 1.1.1.1 443 2>/dev/null || { echo "no internet to test the block with" >&2; exit 1; }
+    if boxed "$work" /usr/bin/nc -z -G 3 1.1.1.1 443 2>/dev/null; then
+        echo "the sandbox did not refuse the internet" >&2; exit 1
+    fi
+    mkdir -p "$work/home/$user/saved_games"
+    cp -R "$HOME/$user/config" "$work/home/$user/"
+    tools/build-studio-host.sh "$work/host.dylib"
+    clang -arch x86_64 -std=c11 -Wall -Wextra -Werror -pedantic -DLOAD_ADDRESS=0x100b609de \
+        -dynamiclib tests/studio/live/load.c -o "$work/load.dylib"
+    touch "$work/ready"
+    ;;
+start)
+    [[ -f $work/ready ]] || { echo "run setup first" >&2; exit 1; }
+    ISO_HOME=$work/home
+    cd "$ISO_HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
+    box_exec "$work" SteamAppId=4045750 SteamGameId=4045750 OOTP_STUDIO_SOCKET="$socket" \
+        OOTP_TEST_LOAD="$work/load" \
+        DYLD_INSERT_LIBRARIES="$work/host.dylib:$work/load.dylib" \
+        "$ISO_HOME/Library/Application Support/OOTP27 Editor/game/OOTP Baseball 27.app/Contents/MacOS/OOTP Baseball 27" \
+        >> "$work/game.log" 2>&1 < /dev/null &
+    echo $!
+    ;;
+*)
+    echo "unknown command $command" >&2; exit 2
+    ;;
+esac

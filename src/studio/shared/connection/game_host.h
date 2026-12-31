@@ -35,6 +35,7 @@ typedef struct {
     uint64_t generation;
     uint64_t fingerprint;
     uint64_t database;
+    uint64_t header; /* Hash of what the last context was read from. */
     StudioTeamSnapshot snapshot;
     StudioTeamRow *teams;
     StudioLeagueRow *leagues;
@@ -51,13 +52,21 @@ void studio_game_host_stop(StudioGameHost *host);
 
 /*
  * Returns a provider that borrows the host. Every context call reads the game
- * again; players are read only when the first row is asked for. Call it on the
- * game's main thread, and handle one request at a time.
+ * again; players are read only when the first row is asked for. Any thread may
+ * call it, but only one request at a time.
  *
- * The generation changes when the save is closed or the database, manager, team
- * or league objects move. A new team or league also changes it, which only makes
- * the client ask again. It never returns to an earlier value. A reload between
- * two requests that puts every object back at the same address is not seen.
+ * The game changes its data on a thread of its own and on workers, not on the main
+ * thread, and offers no lock to a reader. So every table is copied twice and used
+ * only if both copies are equal: then all its values were in memory together
+ * between the two. After a few unequal attempts the request fails. This does not
+ * tell whether the game was halfway through a task at that moment, such as a day
+ * being simulated.
+ *
+ * The generation changes when the save is closed or cannot be read, or when the
+ * database, manager, team or league objects move. A new team or league also changes
+ * it, which only makes the client ask again. It never returns to an earlier value.
+ * A reload between two requests that puts every object back at the same address is
+ * not seen.
  */
 StudioReadonlyProvider studio_game_host_provider(StudioGameHost *host);
 

@@ -42,6 +42,8 @@ enum {
     PLAYER_ID = 0xb4,       /* "player_id" */
     PLAYER_DELETED = 0xb8,  /* DB_DUMP_ENGINE::dump */
 
+    ATTEMPTS = 3, /* to find the game not changing a table */
+
     MODE_NORMAL = 1,
     MODE_CHALLENGE = 2,
     MODE_ONLINE = 4,
@@ -132,6 +134,8 @@ static uint64_t *read_pointers(uint64_t address, int32_t count, int32_t max)
     }
     return pointers;
 }
+
+#define HASH_START UINT64_C(0xcbf29ce484222325)
 
 static uint64_t hash(uint64_t seed, const void *data, size_t size)
 {
@@ -228,14 +232,33 @@ static bool read_name(uint64_t field, char out[STUDIO_GAME_NAME_SIZE])
     return false;
 }
 
-static bool read_teams(StudioGameHost *host, const uint64_t *pointers,
-                       int32_t count)
+/* One copy of the teams and leagues. */
+typedef struct {
+    uint64_t *team_pointers, *league_pointers;
+    StudioTeamRow *teams;
+    StudioLeagueRow *leagues;
+    StudioGameLeagueNames *names;
+    size_t team_count, league_count;
+} World;
+
+static void drop_world(World *world)
 {
+    free(world->team_pointers);
+    free(world->league_pointers);
+    free(world->teams);
+    free(world->leagues);
+    free(world->names);
+    *world = (World){0};
+}
+
+static bool read_teams(World *world, int32_t count)
+{
+    const uint64_t *pointers = world->team_pointers;
     StudioTeamRow *rows = calloc((size_t)count, sizeof *rows);
     size_t used = 0;
     if (rows == NULL)
         return false;
-    host->teams = rows;
+    world->teams = rows;
     for (int32_t i = 0; i < count; i++) {
         const uint64_t team = pointers[i];
         uint8_t deleted;
@@ -248,25 +271,24 @@ static bool read_teams(StudioGameHost *host, const uint64_t *pointers,
             return false;
         used += deleted == 0;
     }
-    host->snapshot.teams = rows;
-    host->snapshot.team_count = used;
+    world->team_count = used;
     return true;
 }
 
-static bool read_leagues(StudioGameHost *host, const uint64_t *pointers,
-                         int32_t count)
+static bool read_leagues(World *world, int32_t count)
 {
+    const uint64_t *pointers = world->league_pointers;
     size_t used = 0;
-    host->leagues = calloc((size_t)count, sizeof *host->leagues);
-    host->names = calloc((size_t)count, sizeof *host->names);
-    if (host->leagues == NULL || host->names == NULL)
+    world->leagues = calloc((size_t)count, sizeof *world->leagues);
+    world->names = calloc((size_t)count, sizeof *world->names);
+    if (world->leagues == NULL || world->names == NULL)
         return false;
     for (int32_t i = 0; i < count; i++) {
         static const uint32_t fields[] = {LEAGUE_ORIGINAL_NAME, LEAGUE_NAME,
                                           LEAGUE_ABBREVIATION};
         const uint64_t league = pointers[i];
-        StudioLeagueRow *row = &host->leagues[used];
-        char(*text)[STUDIO_GAME_NAME_SIZE] = host->names[used].text;
+        StudioLeagueRow *row = &world->leagues[used];
+        char(*text)[STUDIO_GAME_NAME_SIZE] = world->names[used].text;
         uint8_t deleted;
         if (league == 0)
             continue;
@@ -283,8 +305,7 @@ static bool read_leagues(StudioGameHost *host, const uint64_t *pointers,
         row->abbreviation = text[2];
         used++;
     }
-    host->snapshot.leagues = host->leagues;
-    host->snapshot.league_count = used;
+    world->league_count = used;
     return true;
 }
 
@@ -299,6 +320,7 @@ static void drop_tables(StudioGameHost *host)
     host->names = NULL;
     host->players = NULL;
     host->database = 0;
+    host->header = 0;
     host->snapshot = (StudioTeamSnapshot){.build = host->snapshot.build};
 }
 
@@ -310,33 +332,54 @@ static void set_fingerprint(StudioGameHost *host, uint64_t fingerprint)
     host->fingerprint = fingerprint;
 }
 
-/* Copies teams and leagues. False if anything was unreadable or moved. */
-static bool read_world(StudioGameHost *host, const Header *header)
+static bool read_world(World *world, const Header *header)
 {
-    Header after;
-    uint64_t *teams =
+    world->team_pointers =
         read_pointers(header->teams, header->team_count, STUDIO_TEAM_MAX_TEAMS);
-    uint64_t *leagues = read_pointers(header->leagues, header->league_count,
-                                      STUDIO_TEAM_MAX_LEAGUES);
-    bool ok = teams != NULL && leagues != NULL &&
-              read_teams(host, teams, header->team_count) &&
-              read_leagues(host, leagues, header->league_count) &&
-              read_header(host, &after) &&
-              memcmp(header, &after, sizeof after) == 0;
-    if (ok) {
-        uint64_t value = UINT64_C(0xcbf29ce484222325);
-        value = hash(value, &header->database, 8);
-        value = hash(value, &header->world, 8);
-        value = hash(value, &header->manager, 8);
-        value = hash(value, teams, (size_t)header->team_count * 8);
-        value = hash(value, leagues, (size_t)header->league_count * 8);
-        set_fingerprint(host, value == 0 ? 1 : value);
-    }
-    free(teams);
-    free(leagues);
-    return ok;
+    world->league_pointers = read_pointers(header->leagues, header->league_count,
+                                           STUDIO_TEAM_MAX_LEAGUES);
+    return world->team_pointers != NULL && world->league_pointers != NULL &&
+           read_teams(world, header->team_count) &&
+           read_leagues(world, header->league_count);
 }
 
+/* Both were read from the same header, so their tables have the same size. The
+ * rows of leagues point into each copy's own names and are compared by ID. */
+static bool same_world(const World *a, const World *b, const Header *header)
+{
+    const size_t teams = (size_t)header->team_count;
+    const size_t leagues = (size_t)header->league_count;
+    if (a->team_count != b->team_count || a->league_count != b->league_count ||
+        memcmp(a->team_pointers, b->team_pointers, teams * 8) != 0 ||
+        memcmp(a->league_pointers, b->league_pointers, leagues * 8) != 0 ||
+        memcmp(a->teams, b->teams, teams * sizeof *a->teams) != 0)
+        return false;
+    for (size_t i = 0; i < a->league_count; i++) {
+        if (a->leagues[i].league_id != b->leagues[i].league_id)
+            return false;
+        for (int k = 0; k < 3; k++)
+            if (strcmp(a->names[i].text[k], b->names[i].text[k]) != 0)
+                return false;
+    }
+    return true;
+}
+
+static uint64_t hash_header(const Header *header)
+{
+    return hash(HASH_START, header, sizeof *header);
+}
+
+static uint64_t find_fingerprint(const Header *header, const World *world)
+{
+    uint64_t value = hash(HASH_START, &header->database, 8);
+    value = hash(value, &header->world, 8);
+    value = hash(value, &header->manager, 8);
+    value = hash(value, world->team_pointers, (size_t)header->team_count * 8);
+    value = hash(value, world->league_pointers, (size_t)header->league_count * 8);
+    return value == 0 ? 1 : value;
+}
+
+/* Reads one snapshot. False if anything was unreadable or moved. */
 static bool read_snapshot(StudioGameHost *host)
 {
     Header header;
@@ -357,8 +400,28 @@ static bool read_snapshot(StudioGameHost *host)
     /* Online and PT saves are denied without reading their tables. */
     if (snapshot->session != STUDIO_SESSION_OFFLINE_SINGLE_PLAYER)
         return true;
-    if (!read_world(host, &header))
+    World first = {0}, second = {0};
+    Header after;
+    const bool ok = read_world(&first, &header) && read_world(&second, &header) &&
+                    same_world(&first, &second, &header) &&
+                    read_header(host, &after) &&
+                    memcmp(&header, &after, sizeof after) == 0;
+    drop_world(&second);
+    if (!ok) {
+        drop_world(&first);
         return false;
+    }
+    set_fingerprint(host, find_fingerprint(&header, &first));
+    free(first.team_pointers);
+    free(first.league_pointers);
+    host->teams = first.teams;
+    host->leagues = first.leagues;
+    host->names = first.names;
+    snapshot->teams = first.teams;
+    snapshot->team_count = first.team_count;
+    snapshot->leagues = first.leagues;
+    snapshot->league_count = first.league_count;
+    host->header = hash_header(&header);
     host->database = header.database;
     snapshot->generation = host->generation;
     snapshot->managed_team_id = header.managed_team_id;
@@ -369,7 +432,9 @@ static bool read_snapshot(StudioGameHost *host)
 /* Anything but a readable offline save ends the generation. */
 static bool refresh(StudioGameHost *host)
 {
-    const bool ok = read_snapshot(host);
+    bool ok = false;
+    for (int i = 0; !ok && i < ATTEMPTS; i++)
+        ok = read_snapshot(host);
     if (host->database == 0)
         set_fingerprint(host, 0);
     if (!ok)
@@ -377,47 +442,97 @@ static bool refresh(StudioGameHost *host)
     return ok;
 }
 
-static bool read_players(StudioGameHost *host)
+/* One copy of the players still in the game. */
+typedef struct {
+    uint64_t *pointers;
+    StudioReadonlyPlayer *rows;
+    int32_t size;
+    size_t count;
+} Players;
+
+static void drop_players(Players *players)
+{
+    free(players->pointers);
+    free(players->rows);
+    *players = (Players){0};
+}
+
+static bool copy_players(uint64_t database, Players *out)
 {
     enum { SIZE = PLAYER_DELETED + 1 - PLAYER_BIRTH };
     uint64_t table;
-    int32_t count;
-    size_t used = 0;
 
-    if (host->database == 0 ||
-        !copy(host->database + DB_PLAYERS, &table, 8) ||
-        !copy(host->database + DB_PLAYER_COUNT, &count, 4))
+    if (!copy(database + DB_PLAYERS, &table, 8) ||
+        !copy(database + DB_PLAYER_COUNT, &out->size, 4))
         return false;
-    uint64_t *pointers = read_pointers(table, count, STUDIO_TEAM_MAX_PLAYERS);
-    if (pointers == NULL)
+    out->pointers = read_pointers(table, out->size, STUDIO_TEAM_MAX_PLAYERS);
+    if (out->pointers == NULL)
         return false;
-    StudioReadonlyPlayer *rows = calloc((size_t)count, sizeof *rows);
-    bool ok = rows != NULL;
-    for (int32_t i = 0; ok && i < count; i++) {
+    out->rows = calloc((size_t)out->size, sizeof *out->rows);
+    if (out->rows == NULL)
+        return false;
+    for (int32_t i = 0; i < out->size; i++) {
         uint8_t raw[SIZE];
-        if (pointers[i] == 0)
+        if (out->pointers[i] == 0)
             continue;
-        if (!copy(pointers[i] + PLAYER_BIRTH, raw, sizeof raw)) {
-            ok = false;
-            break;
-        }
+        if (!copy(out->pointers[i] + PLAYER_BIRTH, raw, sizeof raw))
+            return false;
         if (raw[PLAYER_RETIRED - PLAYER_BIRTH])
             continue;
-        StudioReadonlyPlayer *row = &rows[used++];
+        StudioReadonlyPlayer *row = &out->rows[out->count++];
         memcpy(&row->player_id, raw + (PLAYER_ID - PLAYER_BIRTH), 4);
         memcpy(&row->team_id, raw + (PLAYER_TEAM - PLAYER_BIRTH), 4);
         row->birth_date = read_date(raw);
         row->free_agent = raw[PLAYER_FREE_AGENT - PLAYER_BIRTH] != 0;
         row->deleted = raw[PLAYER_DELETED - PLAYER_BIRTH] != 0;
     }
-    free(pointers);
-    if (!ok) {
-        free(rows);
+    return true;
+}
+
+static bool same_players(const Players *a, const Players *b)
+{
+    if (a->size != b->size || a->count != b->count ||
+        memcmp(a->pointers, b->pointers, (size_t)a->size * 8) != 0)
+        return false;
+    for (size_t i = 0; i < a->count; i++) {
+        const StudioReadonlyPlayer *x = &a->rows[i], *y = &b->rows[i];
+        if (x->player_id != y->player_id || x->team_id != y->team_id ||
+            x->birth_date != y->birth_date || x->free_agent != y->free_agent ||
+            x->deleted != y->deleted)
+            return false;
+    }
+    return true;
+}
+
+/* Reads the players of the save the last context was read from. A copy that
+ * differs from the one before it becomes the first of the next pair. */
+static bool read_players(StudioGameHost *host)
+{
+    Players first = {0}, second = {0};
+    Header after;
+    bool same = false;
+
+    if (host->database == 0)
+        return false;
+    bool ok = copy_players(host->database, &first);
+    for (int i = 0; ok && !same && i < ATTEMPTS; i++) {
+        ok = copy_players(host->database, &second);
+        same = ok && same_players(&first, &second);
+        if (ok && !same) {
+            drop_players(&first);
+            first = second;
+            second = (Players){0};
+        }
+    }
+    drop_players(&second);
+    if (!same || !read_header(host, &after) || hash_header(&after) != host->header) {
+        drop_players(&first);
         return false;
     }
-    host->players = rows;
-    host->snapshot.players = rows;
-    host->snapshot.player_count = used;
+    free(first.pointers);
+    host->players = first.rows;
+    host->snapshot.players = first.rows;
+    host->snapshot.player_count = first.count;
     return true;
 }
 

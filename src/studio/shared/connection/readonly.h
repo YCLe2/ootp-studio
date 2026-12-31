@@ -121,13 +121,6 @@ size_t studio_readonly_handle(const StudioReadonlyEngine *engine,
  * Bytes after the request are not read. Never closes the fd. */
 bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd);
 
-/* Same, but passes the complete request to handler, which must behave like
- * studio_readonly_handle and may run it on another thread. */
-typedef size_t (*StudioReadonlyHandler)(
-    void *user, const uint8_t *request, size_t request_size,
-    uint8_t response[STUDIO_READONLY_MAX_RESPONSE]);
-bool studio_readonly_serve_with(StudioReadonlyHandler handler, void *user, int fd);
-
 typedef struct {
     StudioReadonlyCommand command;
     StudioReadonlyIdentity identity; /* Roster only, from a status reply. */
