@@ -37,6 +37,8 @@ static StudioEligibilityInput make_input(const int fields[FIELD_COUNT])
 #define PARENT STUDIO_PARENT_CONFIRMED_MLB
 #define START STUDIO_START_MODERN_STANDARD
 #define LEAGUE STUDIO_LEAGUE_MODERN_MLB
+#define OLD_START STUDIO_START_HISTORICAL
+#define OLD_LEAGUE STUDIO_LEAGUE_HISTORICAL_MLB
 #define DENIED(field) STUDIO_ELIGIBILITY_DENIED_##field
 
 static const Case cases[] = {
@@ -64,7 +66,8 @@ static const Case cases[] = {
     {"affiliate with MLB parent", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, START, LEAGUE}, STUDIO_ELIGIBILITY_ALLOWED},
     {"affiliate without MLB parent", {BUILD, SESSION, SAVE, AFFILIATE, STUDIO_PARENT_NOT_MLB, START, LEAGUE}, DENIED(PARENT)},
     {"affiliate with unknown parent", {BUILD, SESSION, SAVE, AFFILIATE, 0, START, LEAGUE}, DENIED(PARENT)},
-    {"affiliate with historical start", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, STUDIO_START_HISTORICAL, LEAGUE}, DENIED(START)},
+    {"affiliate with historical start, modern league", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, OLD_START, LEAGUE}, DENIED(LEAGUE)},
+    {"affiliate with modern start, historical league", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, START, OLD_LEAGUE}, DENIED(LEAGUE)},
     {"affiliate in standalone minor league", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, START, STUDIO_LEAGUE_STANDALONE_MINOR}, DENIED(LEAGUE)},
     {"affiliate in non-MLB league", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, START, STUDIO_LEAGUE_OTHER}, DENIED(LEAGUE)},
 
@@ -73,17 +76,30 @@ static const Case cases[] = {
     {"invalid parent", {BUILD, SESSION, SAVE, TEAM, 99, START, LEAGUE}, DENIED(PARENT)},
 
     {"unknown start", {BUILD, SESSION, SAVE, TEAM, PARENT, 0, LEAGUE}, DENIED(START)},
-    {"historical start now in modern era", {BUILD, SESSION, SAVE, TEAM, PARENT, STUDIO_START_HISTORICAL, LEAGUE}, DENIED(START)},
+    {"historical start, modern league", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, LEAGUE}, DENIED(LEAGUE)},
     {"fantasy start", {BUILD, SESSION, SAVE, TEAM, PARENT, STUDIO_START_FANTASY, LEAGUE}, DENIED(START)},
     {"custom start", {BUILD, SESSION, SAVE, TEAM, PARENT, STUDIO_START_CUSTOM, LEAGUE}, DENIED(START)},
     {"invalid start", {BUILD, SESSION, SAVE, TEAM, PARENT, 99, LEAGUE}, DENIED(START)},
 
     {"unknown league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, 0}, DENIED(LEAGUE)},
-    {"historical MLB league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, STUDIO_LEAGUE_HISTORICAL_MLB}, DENIED(LEAGUE)},
+    {"modern start, historical league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, OLD_LEAGUE}, DENIED(LEAGUE)},
     {"fictional league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, STUDIO_LEAGUE_FICTIONAL}, DENIED(LEAGUE)},
     {"standalone minor league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, STUDIO_LEAGUE_STANDALONE_MINOR}, DENIED(LEAGUE)},
     {"other league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, STUDIO_LEAGUE_OTHER}, DENIED(LEAGUE)},
     {"invalid league", {BUILD, SESSION, SAVE, TEAM, PARENT, START, 99}, DENIED(LEAGUE)},
+
+    /* Historical MLB passes only as a complete historical pair. */
+    {"historical MLB club", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, OLD_LEAGUE}, STUDIO_ELIGIBILITY_ALLOWED},
+    {"historical MLB affiliate", {BUILD, SESSION, SAVE, AFFILIATE, PARENT, OLD_START, OLD_LEAGUE}, STUDIO_ELIGIBILITY_ALLOWED},
+    {"historical standalone team", {BUILD, SESSION, SAVE, STUDIO_TEAM_STANDALONE_MINOR, PARENT, OLD_START, OLD_LEAGUE}, DENIED(TEAM)},
+    {"historical non-MLB parent", {BUILD, SESSION, SAVE, AFFILIATE, STUDIO_PARENT_NOT_MLB, OLD_START, OLD_LEAGUE}, DENIED(PARENT)},
+    {"unknown start, historical league", {BUILD, SESSION, SAVE, TEAM, PARENT, 0, OLD_LEAGUE}, DENIED(START)},
+    {"fantasy start, historical league", {BUILD, SESSION, SAVE, TEAM, PARENT, STUDIO_START_FANTASY, OLD_LEAGUE}, DENIED(START)},
+    {"custom start, historical league", {BUILD, SESSION, SAVE, TEAM, PARENT, STUDIO_START_CUSTOM, OLD_LEAGUE}, DENIED(START)},
+    {"historical start, unknown league", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, 0}, DENIED(LEAGUE)},
+    {"historical start, fictional league", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, STUDIO_LEAGUE_FICTIONAL}, DENIED(LEAGUE)},
+    {"historical start, standalone league", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, STUDIO_LEAGUE_STANDALONE_MINOR}, DENIED(LEAGUE)},
+    {"historical start, other league", {BUILD, SESSION, SAVE, TEAM, PARENT, OLD_START, STUDIO_LEAGUE_OTHER}, DENIED(LEAGUE)},
 };
 
 static int failures;
@@ -115,7 +131,8 @@ int main(void)
     check(!studio_eligibility_is_allowed((StudioEligibilityDecision)0), "zero decision");
     check(!studio_eligibility_is_allowed((StudioEligibilityDecision)99), "invalid decision");
 
-    /* Every combination of -1..6 per field: only an MLB club or affiliate may pass. */
+    /* Every combination of -1..6 per field. The table names the four that pass:
+     * club or affiliate, each with a modern or a historical pair. */
     for (unsigned long n = 0; n < (1UL << (3 * FIELD_COUNT)); ++n) {
         int fields[FIELD_COUNT];
         for (int i = 0; i < FIELD_COUNT; ++i)
@@ -124,7 +141,7 @@ int main(void)
         if (studio_eligibility_is_allowed(studio_eligibility_evaluate(&input)))
             ++allowed_count;
     }
-    check(allowed_count == 2, "exactly two allowed combinations");
+    check(allowed_count == 4, "exactly four allowed combinations");
 
     if (failures != 0) {
         fprintf(stderr, "%d eligibility check(s) failed\n", failures);
