@@ -2,8 +2,10 @@ name: Studio offline
 on:
   pull_request:
     branches: [main, develop]
+  # develop needs no run after a merge: its branch protection takes only a pull
+  # request that passed offline while up to date with develop.
   push:
-    branches: [main, develop]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
