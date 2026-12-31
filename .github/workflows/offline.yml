@@ -20,3 +20,13 @@ jobs:
           persist-credentials: false
       - name: Offline regression suite
         run: bash tests/check-offline.sh
+      - name: Claude handoff tests (fake CLI)
+        run: python3 tools/test-develop.py
+      - name: Verify push policy
+        shell: bash
+        run: |
+          remote=https://github.com/YCLe2/ootp-studio.git
+          for name in main develop; do
+            if echo "HEAD abc refs/heads/$name def" | .githooks/pre-push studio "$remote"; then exit 1; fi
+          done
+          echo 'HEAD abc refs/heads/feature/test def' | .githooks/pre-push studio "$remote"
