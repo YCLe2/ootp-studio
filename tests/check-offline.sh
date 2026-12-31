@@ -34,6 +34,7 @@ trap 'kill "$ui" 2>/dev/null || true; rm -f "$ui_out"' EXIT
 )
 wait "$ui" || { cat "$ui_out" >&2; exit 1; }
 cat "$ui_out"
+python3 -I tests/studio/editor/catalog.py
 tests/studio/integration/attach.sh
 tests/run-regressions.sh
 python3 tests/live/check-events.py

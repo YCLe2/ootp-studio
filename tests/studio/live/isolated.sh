@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs the game with the read-only host, and a tool that opens saves (load.c), in a clone that cannot reach the real one.
+# Runs the game with the read-only host, a tool that opens saves (load.c) and one that
+# copies player records out (fields.c), in a clone that cannot reach the real one.
 #   isolated.sh setup <work>   clones the game (tests/live/isolate.sh) and builds the host
 #   isolated.sh start <work>   starts the clone in the background and prints its PID
 # On top of isolate.sh the internet is refused. Only this Mac's own addresses and
@@ -31,6 +32,8 @@ setup)
     tools/build-studio-host.sh "$work/host.dylib"
     clang -arch x86_64 -std=c11 -Wall -Wextra -Werror -pedantic -DLOAD_ADDRESS=0x100b609de \
         -dynamiclib tests/studio/live/load.c -o "$work/load.dylib"
+    clang -arch x86_64 -std=c11 -Wall -Wextra -Werror -pedantic \
+        -dynamiclib tests/studio/live/fields.c -o "$work/fields.dylib"
     touch "$work/ready"
     ;;
 start)
@@ -39,7 +42,7 @@ start)
     cd "$ISO_HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
     box_exec "$work" SteamAppId=4045750 SteamGameId=4045750 OOTP_STUDIO_SOCKET="$socket" \
         OOTP_TEST_LOAD="$work/load" \
-        DYLD_INSERT_LIBRARIES="$work/host.dylib:$work/load.dylib" \
+        DYLD_INSERT_LIBRARIES="$work/host.dylib:$work/load.dylib:$work/fields.dylib" \
         "$ISO_HOME/Library/Application Support/OOTP27 Editor/game/OOTP Baseball 27.app/Contents/MacOS/OOTP Baseball 27" \
         >> "$work/game.log" 2>&1 < /dev/null &
     echo $!
