@@ -19,17 +19,29 @@
 
 enum { ORG = 10, AFFILIATE = 55, ROSTER_REQUEST = 36, RESPONSE_HEADER = 16 };
 
+/* A test sends and receives in turn, so a whole response has to fit. */
+static void open_pair(int fd[2])
+{
+    const int size = 2 * STUDIO_READONLY_MAX_RESPONSE;
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(setsockopt(fd[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size) == 0);
+        CHECK(setsockopt(fd[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size) == 0);
+    }
+}
+
 static const StudioReadonlyPlayer world[] = {
-    {101, ORG, 19950704, false, false},
-    {201, AFFILIATE, 20030115, false, false},
-    {102, ORG, 20000229, false, false},
-    {104, ORG, 19900101, true, false},
-    {105, ORG, 19900101, false, true},
-    {0, ORG, 19900101, false, false},
-    {-7, ORG, 19900101, false, false},
-    {301, 20, 19900101, false, false},
-    {106, 0, 19900101, true, false}, /* free agent without a team */
-    {103, ORG, 19991231, false, false}
+    {101, ORG, 19950704, false, false, "Zoë Lee", "Zoe Lee"},
+    {201, AFFILIATE, 20030115, false, false, NULL, NULL},
+    {102, ORG, 20000229, false, false, NULL, NULL},
+    {104, ORG, 19900101, true, false, NULL, NULL},
+    {105, ORG, 19900101, false, true, NULL, NULL},
+    {0, ORG, 19900101, false, false, NULL, NULL},
+    {-7, ORG, 19900101, false, false, NULL, NULL},
+    {301, 20, 19900101, false, false, NULL, NULL},
+    {106, 0, 19900101, true, false, NULL, NULL}, /* free agent without a team */
+    {103, ORG, 19991231, false, false,
+     "0123456789012345678901234567890123456789012345678901234567890123456789", NULL}
 };
 
 typedef struct {
@@ -121,7 +133,7 @@ static StudioReadonlyReply ask(Mock *mock, StudioReadonlyRequest request)
     int fd[2];
     mock->context_calls = mock->player_calls = 0;
     StudioReadonlyEngine engine = start(mock);
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     CHECK(studio_readonly_client_send(fd[0], &request));
     CHECK(studio_readonly_serve(&engine, fd[1]));
     CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
@@ -144,7 +156,7 @@ static StudioReadonlyReply ask_status(Mock *mock)
 static size_t encode(StudioReadonlyRequest request, uint8_t *out, size_t size)
 {
     int fd[2];
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     CHECK(studio_readonly_client_send(fd[0], &request));
     ssize_t n = recv(fd[1], out, size, 0);
     CHECK(n > 0);
@@ -167,16 +179,20 @@ static void test_normal(void)
     request.identity = reply.identity;
     reply = ask(&mock, request);
     CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 3 && !reply.truncated);
+    CHECK(strcmp(reply.players[0].name, "Zoë Lee") == 0);
+    CHECK(strcmp(reply.players[0].original_name, "Zoe Lee") == 0);
+    CHECK(reply.players[1].name[0] == '\0');
+    CHECK(strlen(reply.players[2].name) == STUDIO_READONLY_NAME_SIZE - 1);
+    CHECK(reply.players[2].original_name[0] == '\0');
     CHECK(reply.players[0].player_id == 101 && reply.players[1].player_id == 102 &&
           reply.players[2].player_id == 103);
     CHECK(reply.players[1].birth_date == 20000229);
     CHECK(mock.context_calls == 2 && mock.player_calls == mock.player_count + 1);
 
     set_affiliate(&mock.context);
-    CHECK(ask_status(&mock).identity.team_id == AFFILIATE);
-    reply = ask(&mock, roster_for(&mock, 10));
-    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 1);
-    CHECK(reply.players[0].player_id == 201 && reply.identity.organization_id == ORG);
+    CHECK(ask_status(&mock).code == STUDIO_READONLY_DENIED);
+    CHECK(ask(&mock, roster_for(&mock, 10)).code == STUDIO_READONLY_DENIED);
+    CHECK(mock.player_calls == 0);
 }
 
 static void test_limits(void)
@@ -209,7 +225,7 @@ static void expect_rejected(const uint8_t *data, size_t size,
     StudioReadonlyEngine engine = start(&mock);
     uint8_t response[STUDIO_READONLY_MAX_RESPONSE];
     int fd[2];
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     CHECK(send(fd[0], data, size, 0) == (ssize_t)size);
     CHECK(studio_readonly_serve(&engine, fd[1]));
     CHECK(recv(fd[0], response, sizeof response, 0) == RESPONSE_HEADER);
@@ -228,7 +244,8 @@ static void test_malformed(void)
     } edits[] = {
         {0, 'X', STUDIO_READONLY_BAD_MAGIC},
         {5, 0, STUDIO_READONLY_BAD_VERSION},
-        {5, 2, STUDIO_READONLY_BAD_VERSION},
+        {5, 1, STUDIO_READONLY_BAD_VERSION}, /* rows without names */
+        {5, 3, STUDIO_READONLY_BAD_VERSION},
         {7, 0, STUDIO_READONLY_BAD_COMMAND},
         {7, 3, STUDIO_READONLY_BAD_COMMAND},
         {7, STUDIO_READONLY_STATUS, STUDIO_READONLY_BAD_LENGTH},
@@ -328,6 +345,9 @@ static void test_changes(void)
     expect_roster(mock, STUDIO_READONLY_STALE);
     mock = base;
     set_affiliate(&mock.later);
+    expect_roster(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.later.identity.organization_id = mock.later.identity.team_id = 20;
     expect_roster(mock, STUDIO_READONLY_STALE);
     mock = base;
     mock.later.identity.generation++;
@@ -342,7 +362,7 @@ static void test_changes(void)
     mock.fail_player_at = 4; /* after rows were collected */
     expect_roster(mock, STUDIO_READONLY_PROVIDER_ERROR);
 
-    StudioReadonlyPlayer bad_birth = {101, ORG, 20010229, false, false};
+    StudioReadonlyPlayer bad_birth = {101, ORG, 20010229, false, false, NULL, NULL};
     mock = base;
     mock.players = &bad_birth;
     mock.player_count = 1;
@@ -386,7 +406,7 @@ static void test_transport(void)
 
     /* EOF anywhere inside a request: no response and no provider call. */
     for (size_t cut = 0; cut < size; cut++) {
-        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+        open_pair(fd);
         CHECK(cut == 0 || send(fd[0], data, cut, 0) == (ssize_t)cut);
         CHECK(shutdown(fd[0], SHUT_WR) == 0);
         CHECK(!studio_readonly_serve(&engine, fd[1]));
@@ -398,7 +418,7 @@ static void test_transport(void)
     CHECK(mock.context_calls == 0 && mock.player_calls == 0);
 
     /* Peer closes while the request is handled; SIGPIPE would kill the test. */
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     CHECK(studio_readonly_client_send(fd[0], &request));
     mock.close_fd = fd[0];
     CHECK(!studio_readonly_serve(&engine, fd[1]));
@@ -407,7 +427,7 @@ static void test_transport(void)
     close(fd[1]);
 
     /* Request, then response, arriving one byte at a time. */
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     Dribble job = {fd[0], data, size};
     CHECK(pthread_create(&thread, NULL, dribble, &job) == 0);
     CHECK(studio_readonly_serve(&engine, fd[1]));
@@ -426,6 +446,12 @@ static void test_transport(void)
     CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
     CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
     CHECK(reply.code == STUDIO_READONLY_NO_REPLY && reply.count == 0);
+
+    /* Nor a name that fills its field without an end. */
+    response[RESPONSE_HEADER + 23]--;
+    memset(response + RESPONSE_HEADER + 24 + 8, 'A', STUDIO_READONLY_NAME_SIZE);
+    CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
+    CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
 
     /* A bad request command fails before reading, even if the reply echoes it. */
     data[7] = 3;

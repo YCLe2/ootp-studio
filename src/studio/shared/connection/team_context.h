@@ -15,15 +15,13 @@
 enum {
     STUDIO_TEAM_MAX_TEAMS = 16384,
     STUDIO_TEAM_MAX_LEAGUES = 4096,
-    /* Teams from the managed team up to its top club, both included. */
-    STUDIO_TEAM_MAX_CHAIN = 8,
     /* Leaves room for END within the provider scan limit. */
     STUDIO_TEAM_MAX_PLAYERS = STUDIO_READONLY_MAX_SCAN - 1
 };
 
 typedef struct {
     int32_t team_id;
-    int32_t parent_id; /* Zero: no parent. */
+    int32_t parent_id; /* Zero: a club. Anything else: an affiliate. */
     int32_t league_id;
 } StudioTeamRow;
 
@@ -62,10 +60,10 @@ typedef struct {
  * Returns a provider that borrows the snapshot; nothing is copied, cached or
  * allocated. A NULL snapshot gives a provider whose callbacks report errors.
  *
- * The context is allowed if the managed team's parents lead to a club without a
- * parent whose league is not the KBO. Each team on the way must have exactly one
- * row and positive team and league IDs, and the club's league exactly one row
- * with a name. Unrelated rows are not validated.
+ * The context is allowed if the managed team is a club, that is has no parent, and
+ * its league is not the KBO. The team must have exactly one row and positive team and
+ * league IDs, and its league exactly one row with a name. Unrelated rows are not
+ * validated. A managed affiliate is refused, whatever its parent is.
  *
  * The KBO is recognised by name, abbreviation or original name, including names
  * that continue after it, such as a KBO second-team league. A KBO with all three

@@ -26,17 +26,21 @@
  *     ROSTER  identity, limit:u32
  *   response  "OSRP" version:u16 command:u16 code:u16 flags:u16 length:u32
  *     STATUS  identity
- *     ROSTER  identity, count:u32, count * (player_id:u32 birth_date:u32)
+ *     ROSTER  identity, count:u32, count * row
+ *   row       player_id:u32 birth_date:u32 name:64 original_name:64, both UTF-8
+ *             padded with at least one zero
  *   identity  generation:u64 organization_id:u32 team_id:u32 date:u32
  * Flag bit 0 means the roster was truncated. Any code but OK has no payload.
  */
 enum {
-    STUDIO_READONLY_VERSION = 1,
+    STUDIO_READONLY_VERSION = 2, /* 1 had no names */
     STUDIO_READONLY_MAX_ROWS = 256,
+    STUDIO_READONLY_NAME_SIZE = 64,
+    STUDIO_READONLY_ROW_SIZE = 8 + 2 * STUDIO_READONLY_NAME_SIZE,
     /* The provider must report END within this many next_player calls. */
     STUDIO_READONLY_MAX_SCAN = 262144,
     STUDIO_READONLY_MAX_REQUEST = 12 + 24,
-    STUDIO_READONLY_MAX_RESPONSE = 16 + 24 + 8 * STUDIO_READONLY_MAX_ROWS
+    STUDIO_READONLY_MAX_RESPONSE = 16 + 24 + STUDIO_READONLY_ROW_SIZE * STUDIO_READONLY_MAX_ROWS
 };
 
 typedef enum {
@@ -82,6 +86,10 @@ typedef struct {
     uint32_t birth_date;
     bool free_agent;
     bool deleted;
+    /* In the player's own script if the game has that, and as entered. NULL:
+     * unavailable, sent empty. Valid until the next callback; cut to NAME_SIZE. */
+    const char *name;
+    const char *original_name;
 } StudioReadonlyPlayer;
 
 typedef enum {
@@ -135,6 +143,8 @@ typedef struct {
     struct {
         int32_t player_id;
         uint32_t birth_date;
+        char name[STUDIO_READONLY_NAME_SIZE]; /* Empty: unavailable. */
+        char original_name[STUDIO_READONLY_NAME_SIZE];
     } players[STUDIO_READONLY_MAX_ROWS];
 } StudioReadonlyReply;
 

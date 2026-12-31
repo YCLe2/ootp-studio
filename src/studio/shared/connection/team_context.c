@@ -18,28 +18,6 @@ static const StudioTeamRow *find_team(const StudioTeamSnapshot *snapshot,
     return found;
 }
 
-/* The club at the top of the managed team's chain, or NULL if unverified. */
-static const StudioTeamRow *find_club(const StudioTeamSnapshot *snapshot)
-{
-    int32_t team_id = snapshot->managed_team_id;
-
-    if (snapshot->teams == NULL || snapshot->team_count > STUDIO_TEAM_MAX_TEAMS)
-        return NULL;
-
-    /* A cycle never reaches a team without a parent, so the bound ends it. */
-    for (int i = 0; i < STUDIO_TEAM_MAX_CHAIN; i++) {
-        if (team_id <= 0)
-            return NULL;
-        const StudioTeamRow *team = find_team(snapshot, team_id);
-        if (team == NULL || team->league_id <= 0)
-            return NULL;
-        if (team->parent_id == 0)
-            return team;
-        team_id = team->parent_id;
-    }
-    return NULL;
-}
-
 static bool is_kbo_name(const char *name)
 {
     static const char *const prefixes[] = {
@@ -94,17 +72,22 @@ static bool read_context(void *user, StudioReadonlyContext *out)
     out->eligibility.session = snapshot->session;
     out->eligibility.save = snapshot->save;
 
-    /* Without a verified club, team, league and identity stay unknown. */
-    const StudioTeamRow *club = find_club(snapshot);
-    if (club == NULL)
+    /* Without a verified club, the league and identity stay unknown. */
+    if (snapshot->teams == NULL || snapshot->team_count > STUDIO_TEAM_MAX_TEAMS ||
+        snapshot->managed_team_id <= 0)
         return true;
-    out->eligibility.team = snapshot->managed_team_id == club->team_id
-                                ? STUDIO_TEAM_CLUB
-                                : STUDIO_TEAM_AFFILIATE;
-    out->eligibility.league = find_league(snapshot, club->league_id);
+    const StudioTeamRow *team = find_team(snapshot, snapshot->managed_team_id);
+    if (team == NULL || team->league_id <= 0)
+        return true;
+    if (team->parent_id != 0) {
+        out->eligibility.team = STUDIO_TEAM_AFFILIATE; /* refused */
+        return true;
+    }
+    out->eligibility.team = STUDIO_TEAM_CLUB;
+    out->eligibility.league = find_league(snapshot, team->league_id);
     out->identity.generation = snapshot->generation;
-    out->identity.organization_id = club->team_id;
-    out->identity.team_id = snapshot->managed_team_id;
+    out->identity.organization_id = team->team_id;
+    out->identity.team_id = team->team_id;
     out->identity.date = snapshot->date;
     return true;
 }

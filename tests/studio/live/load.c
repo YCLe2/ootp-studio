@@ -2,10 +2,12 @@
  * Test only, for the isolated clone: opens a save as the game's own load dialog
  * would, so a reload or a switch can be repeated exactly. Never part of the host.
  * Write the save's folder name, spelled as the game spells it, to the file named by
- * OOTP_TEST_LOAD; it is removed once the request is made.
+ * OOTP_TEST_LOAD; it is removed once the request is made. Writing "pause 500" instead
+ * stops the host's watching thread, and only that, for 500 milliseconds.
  */
 #include <dispatch/dispatch.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +30,27 @@ static void request(void *user)
     load(name);
 }
 
+static void pause_watch(useconds_t milliseconds)
+{
+    thread_act_array_t threads;
+    mach_msg_type_number_t count;
+    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS)
+        return;
+    for (mach_msg_type_number_t i = 0; i < count; i++) {
+        char thread_name[64] = "";
+        const pthread_t thread = pthread_from_mach_thread_np(threads[i]);
+        if (thread == NULL ||
+            pthread_getname_np(thread, thread_name, sizeof thread_name) != 0 ||
+            strcmp(thread_name, "ootp-studio-watch") != 0)
+            continue;
+        const kern_return_t stopped = thread_suspend(threads[i]);
+        usleep(milliseconds * 1000);
+        if (stopped == KERN_SUCCESS)
+            thread_resume(threads[i]);
+        fprintf(stderr, "watch paused for %u ms: %d\n", (unsigned)milliseconds, stopped);
+    }
+}
+
 static void *watch(void *user)
 {
     const char *path = user;
@@ -39,7 +62,9 @@ static void *watch(void *user)
         fclose(file);
         name[size] = '\0';
         unlink(path);
-        if (size > 0)
+        if (strncmp(name, "pause ", 6) == 0)
+            pause_watch((useconds_t)atoi(name + 6));
+        else if (size > 0)
             dispatch_sync_f(dispatch_get_main_queue(), NULL, request);
     }
     return NULL;

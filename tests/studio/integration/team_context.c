@@ -26,6 +26,17 @@ enum { CLUB_ROW, AAA_ROW, AA_ROW, ROOKIE_ROW, OTHER_CLUB_ROW, OTHER_AAA_ROW,
        INDEPENDENT_ROW, INDEPENDENT_FARM_ROW, KBO_CLUB_ROW, KBO_FARM_ROW,
        FUTURES_CLUB_ROW, TEAM_COUNT };
 
+/* A test sends and receives in turn, so a whole response has to fit. */
+static void open_pair(int fd[2])
+{
+    const int size = 2 * STUDIO_READONLY_MAX_RESPONSE;
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(setsockopt(fd[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size) == 0);
+        CHECK(setsockopt(fd[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size) == 0);
+    }
+}
+
 static const StudioTeamRow world_teams[TEAM_COUNT] = {
     [CLUB_ROW] = {CLUB, 0, MLB},
     [AAA_ROW] = {AAA, CLUB, AAA_LEAGUE},
@@ -53,19 +64,19 @@ static const StudioLeagueRow world_leagues[LEAGUE_COUNT] = {
 
 /* One active player per team, with ID team * 10 + 1, plus rows to exclude. */
 static const StudioReadonlyPlayer world_players[] = {
-    {OTHER_CLUB * 10 + 1, OTHER_CLUB, 19700101, false, false},
-    {CLUB * 10 + 1, CLUB, 19700102, false, false},
-    {CLUB * 10 + 2, CLUB, 19700103, true, false},
-    {CLUB * 10 + 3, CLUB, 19700104, false, true},
-    {AAA * 10 + 1, AAA, 19700105, false, false},
-    {AA * 10 + 1, AA, 19700106, false, false},
-    {ROOKIE * 10 + 1, ROOKIE, 19700107, false, false},
-    {OTHER_AAA * 10 + 1, OTHER_AAA, 19700108, false, false},
-    {INDEPENDENT * 10 + 1, INDEPENDENT, 19700109, false, false},
-    {INDEPENDENT_FARM * 10 + 1, INDEPENDENT_FARM, 19700110, false, false},
-    {KBO_CLUB * 10 + 1, KBO_CLUB, 19700111, false, false},
-    {KBO_FARM * 10 + 1, KBO_FARM, 19700112, false, false},
-    {FUTURES_CLUB * 10 + 1, FUTURES_CLUB, 19700113, false, false}
+    {OTHER_CLUB * 10 + 1, OTHER_CLUB, 19700101, false, false, NULL, NULL},
+    {CLUB * 10 + 1, CLUB, 19700102, false, false, NULL, NULL},
+    {CLUB * 10 + 2, CLUB, 19700103, true, false, NULL, NULL},
+    {CLUB * 10 + 3, CLUB, 19700104, false, true, NULL, NULL},
+    {AAA * 10 + 1, AAA, 19700105, false, false, NULL, NULL},
+    {AA * 10 + 1, AA, 19700106, false, false, NULL, NULL},
+    {ROOKIE * 10 + 1, ROOKIE, 19700107, false, false, NULL, NULL},
+    {OTHER_AAA * 10 + 1, OTHER_AAA, 19700108, false, false, NULL, NULL},
+    {INDEPENDENT * 10 + 1, INDEPENDENT, 19700109, false, false, NULL, NULL},
+    {INDEPENDENT_FARM * 10 + 1, INDEPENDENT_FARM, 19700110, false, false, NULL, NULL},
+    {KBO_CLUB * 10 + 1, KBO_CLUB, 19700111, false, false, NULL, NULL},
+    {KBO_FARM * 10 + 1, KBO_FARM, 19700112, false, false, NULL, NULL},
+    {FUTURES_CLUB * 10 + 1, FUTURES_CLUB, 19700113, false, false, NULL, NULL}
 };
 enum { PLAYER_COUNT = sizeof world_players / sizeof world_players[0] };
 
@@ -126,7 +137,7 @@ static StudioReadonlyReply ask(const StudioTeamSnapshot *snapshot,
     StudioReadonlyReply reply;
     int fd[2];
     CHECK(studio_readonly_start(&engine, &provider));
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    open_pair(fd);
     CHECK(studio_readonly_client_send(fd[0], &request));
     CHECK(studio_readonly_serve(&engine, fd[1]));
     CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
@@ -202,13 +213,13 @@ static void test_allowed(void)
         reset(&fixture);
         fixture.snapshot.date = dates[i]; /* the date never decides */
         expect_allowed(&fixture, CLUB, CLUB);
-        expect_allowed(&fixture, AAA, CLUB);
-        expect_allowed(&fixture, AA, CLUB);
-        expect_allowed(&fixture, ROOKIE, CLUB);
-        expect_allowed(&fixture, OTHER_AAA, OTHER_CLUB);
+        expect_team_denied(&fixture, AAA);
+        expect_team_denied(&fixture, AA);
+        expect_team_denied(&fixture, ROOKIE);
+        expect_team_denied(&fixture, OTHER_AAA);
         /* Leagues outside MLB are supported on the same terms. */
         expect_allowed(&fixture, INDEPENDENT, INDEPENDENT);
-        expect_allowed(&fixture, INDEPENDENT_FARM, INDEPENDENT);
+        expect_team_denied(&fixture, INDEPENDENT_FARM);
     }
 }
 
@@ -326,38 +337,28 @@ static void test_unavailable(void)
     expect_denied(snapshot);
 }
 
+/* An affiliate is refused whatever its parent looks like; a club needs one row. */
 static void test_hierarchy(void)
 {
+    static const int32_t parents[] = {CLUB, 999, -CLUB, AAA, KBO_CLUB};
     Fixture fixture;
 
+    for (size_t i = 0; i < sizeof parents / sizeof parents[0]; i++) {
+        reset(&fixture);
+        fixture.teams[AAA_ROW].parent_id = parents[i];
+        expect_team_denied(&fixture, AAA);
+        expect_allowed(&fixture, CLUB, CLUB); /* unrelated rows do not matter */
+    }
     reset(&fixture);
-    fixture.teams[AAA_ROW].parent_id = 999; /* missing parent */
-    expect_team_denied(&fixture, AAA);
-    fixture.teams[AAA_ROW].parent_id = -CLUB;
-    expect_team_denied(&fixture, AAA);
-    fixture.teams[AAA_ROW].parent_id = AAA; /* own parent */
-    expect_team_denied(&fixture, AAA);
-    expect_allowed(&fixture, AA, CLUB); /* unrelated rows do not matter */
-
-    reset(&fixture);
-    fixture.teams[AA_ROW].parent_id = ROOKIE; /* AA and rookie form a cycle */
-    expect_team_denied(&fixture, AA);
-    expect_team_denied(&fixture, ROOKIE);
-
-    reset(&fixture);
-    fixture.teams[AAA_ROW].league_id = 0;
-    expect_team_denied(&fixture, AAA);
+    fixture.teams[CLUB_ROW].league_id = 0;
+    expect_team_denied(&fixture, CLUB);
 
     reset(&fixture);
     fixture.teams[INDEPENDENT_ROW] = fixture.teams[CLUB_ROW]; /* duplicate */
     expect_team_denied(&fixture, CLUB);
-    expect_team_denied(&fixture, AAA);
     expect_allowed(&fixture, OTHER_CLUB, OTHER_CLUB);
-
-    reset(&fixture);
-    fixture.teams[INDEPENDENT_ROW] =
-        (StudioTeamRow){AAA, OTHER_CLUB, AAA_LEAGUE}; /* conflicting parent */
-    expect_team_denied(&fixture, AAA);
+    fixture.teams[INDEPENDENT_ROW].parent_id = OTHER_CLUB; /* and conflicting */
+    expect_team_denied(&fixture, CLUB);
 }
 
 static void test_limits(void)
@@ -368,18 +369,13 @@ static void test_limits(void)
     StudioReadonlyReply reply;
     unsigned calls;
 
-    /* Team i + 1 has parent i; team 1 is the club. */
     reset(&fixture);
-    for (int32_t i = 0; i <= STUDIO_TEAM_MAX_CHAIN; i++)
-        teams[i] = (StudioTeamRow){i + 1, i, i == 0 ? MLB : AAA_LEAGUE};
+    teams[STUDIO_TEAM_MAX_TEAMS - 1] = world_teams[CLUB_ROW];
     fixture.snapshot.teams = teams;
     fixture.snapshot.team_count = STUDIO_TEAM_MAX_TEAMS;
-    fixture.snapshot.managed_team_id = STUDIO_TEAM_MAX_CHAIN;
-    reply = ask_status(&fixture.snapshot);
-    CHECK(reply.code == STUDIO_READONLY_OK && reply.identity.organization_id == 1);
-    expect_team_denied(&fixture, STUDIO_TEAM_MAX_CHAIN + 1);
+    expect_allowed(&fixture, CLUB, CLUB);
     fixture.snapshot.team_count++;
-    expect_team_denied(&fixture, 1);
+    expect_team_denied(&fixture, CLUB);
 
     /* The largest player table fits the engine's scan limit. */
     reset(&fixture);

@@ -26,7 +26,7 @@ static StudioEligibilityInput make_input(const int fields[FIELD_COUNT])
     return input;
 }
 
-/* Short names for accepted values. TEAM and AFFILIATE are both accepted teams. */
+/* Short names for accepted values, and for the affiliate, which is refused. */
 #define BUILD STUDIO_BUILD_CONFIRMED
 #define SESSION STUDIO_SESSION_OFFLINE_SINGLE_PLAYER
 #define SAVE STUDIO_SAVE_LOADED
@@ -37,7 +37,7 @@ static StudioEligibilityInput make_input(const int fields[FIELD_COUNT])
 
 static const Case cases[] = {
     {"club", {BUILD, SESSION, SAVE, TEAM, LEAGUE}, STUDIO_ELIGIBILITY_ALLOWED},
-    {"affiliate", {BUILD, SESSION, SAVE, AFFILIATE, LEAGUE}, STUDIO_ELIGIBILITY_ALLOWED},
+    {"affiliate", {BUILD, SESSION, SAVE, AFFILIATE, LEAGUE}, DENIED(TEAM)},
     {"all unknown", {0, 0, 0, 0, 0}, DENIED(BUILD)},
 
     {"unknown build", {0, SESSION, SAVE, TEAM, LEAGUE}, DENIED(BUILD)},
@@ -59,7 +59,7 @@ static const Case cases[] = {
     {"unknown league", {BUILD, SESSION, SAVE, TEAM, 0}, DENIED(LEAGUE)},
     {"invalid league", {BUILD, SESSION, SAVE, TEAM, 99}, DENIED(LEAGUE)},
     {"KBO club", {BUILD, SESSION, SAVE, TEAM, STUDIO_LEAGUE_KBO}, DENIED(LEAGUE)},
-    {"KBO affiliate", {BUILD, SESSION, SAVE, AFFILIATE, STUDIO_LEAGUE_KBO}, DENIED(LEAGUE)},
+    {"KBO affiliate", {BUILD, SESSION, SAVE, AFFILIATE, STUDIO_LEAGUE_KBO}, DENIED(TEAM)},
 };
 
 static int failures;
@@ -91,8 +91,8 @@ int main(void)
     check(!studio_eligibility_is_allowed((StudioEligibilityDecision)0), "zero decision");
     check(!studio_eligibility_is_allowed((StudioEligibilityDecision)99), "invalid decision");
 
-    /* Every combination of -1..6 per field. Only a club or an
-     * affiliate in a supported league passes. */
+    /* Every combination of -1..6 per field. Only a club in a
+     * supported league passes. */
     for (unsigned long n = 0; n < (1UL << (3 * FIELD_COUNT)); ++n) {
         int fields[FIELD_COUNT];
         for (int i = 0; i < FIELD_COUNT; ++i)
@@ -101,7 +101,7 @@ int main(void)
         if (studio_eligibility_is_allowed(studio_eligibility_evaluate(&input)))
             ++allowed_count;
     }
-    check(allowed_count == 2, "exactly two allowed combinations");
+    check(allowed_count == 1, "exactly one allowed combination");
 
     if (failures != 0) {
         fprintf(stderr, "%d eligibility check(s) failed\n", failures);
