@@ -862,8 +862,8 @@ static void fresh_stats(void)
     set_line(batting[2], 2025, CLUB, MLB, 21); /* not the season */
     set_line(batting[3], 2026, OTHER, AAA, 1);
     set_line(batting[4], 2024, CLUB, MLB, 1);
-    set_line(batting[5], 2025, 0, KBO, 1);
-    put16(batting[5], 0x34, -3);
+    set_line(batting[5], 2025, KBO_CLUB, KBO, 1);
+    put16(batting[5], 0x34, 77);
 
     line = pitching[0];
     put16(line, 0x34, 33); line[0x4e] = 1;
@@ -897,10 +897,13 @@ static void test_stats(void)
     CHECK(memcmp(reply.stats.lines[0].counts, bat, sizeof bat) == 0);
     CHECK(reply.stats.lines[0].team_id == CLUB && reply.stats.lines[0].level == 1);
     CHECK(strcmp(reply.stats.lines[0].league_name, "Major League Baseball") == 0);
-    /* The KBO has no name here, and a damaged count arrives as it is. */
+    CHECK(reply.stats.lines[0].status == STUDIO_READONLY_LINE_OK);
+    /* Of the KBO, only that there is something. */
+    static const int32_t nothing[STUDIO_READONLY_MAX_COUNTS];
+    CHECK(reply.stats.lines[1].status == STUDIO_READONLY_LINE_EXCLUDED);
     CHECK(reply.stats.lines[1].league_id == KBO && reply.stats.lines[1].team_id == 0);
-    CHECK(reply.stats.lines[1].league_name[0] == 0);
-    CHECK(reply.stats.lines[1].counts[STUDIO_BATTING_AB] == -3);
+    CHECK(reply.stats.lines[1].level == 0 && reply.stats.lines[1].league_name[0] == 0);
+    CHECK(memcmp(reply.stats.lines[1].counts, nothing, sizeof nothing) == 0);
     CHECK(reply.stats.lines[2].kind == STUDIO_READONLY_PITCHING);
     CHECK(memcmp(reply.stats.lines[2].counts, pitch, sizeof pitch) == 0);
 
@@ -915,6 +918,43 @@ static void test_stats(void)
                                      WIDE + 1, INT32_MAX};
     for (size_t i = 0; i < sizeof others / sizeof others[0]; i++)
         CHECK(stats(100, others[i], 1).code == STUDIO_READONLY_NOT_ON_TEAM);
+
+    /* Two KBO clubs and a league without a name: one line for each league. */
+    set_line(batting[1], 2025, GONE, KBO, 1);
+    set_line(batting[2], 2025, CLUB, 999, 1);
+    set_line(batting[3], 2025, CLUB, 0, 1);
+    reply = stats(100, 0, 1);
+    CHECK(reply.stats.line_count == 5);
+    CHECK(reply.stats.lines[1].league_id == KBO && reply.stats.lines[2].league_id == 999);
+    CHECK(reply.stats.lines[3].league_id == 0);
+    for (int i = 1; i < 4; i++)
+        CHECK(reply.stats.lines[i].status == STUDIO_READONLY_LINE_EXCLUDED &&
+              memcmp(reply.stats.lines[i].counts, nothing, sizeof nothing) == 0);
+
+    /* Damaged values arrive as such and refuse nothing else. */
+    static const struct { int16_t innings; uint8_t outs; int32_t sum; } innings[] = {
+        {33, 0, 99}, {33, 2, 101}, {33, 3, STUDIO_READONLY_BAD_COUNT},
+        {33, 255, STUDIO_READONLY_BAD_COUNT}, {-1, 2, STUDIO_READONLY_BAD_COUNT},
+        {-1, 0, STUDIO_READONLY_BAD_COUNT}, {0, 0, 0}};
+    for (size_t i = 0; i < sizeof innings / sizeof innings[0]; i++) {
+        put16(pitching[0], 0x34, innings[i].innings);
+        pitching[0][0x4e] = innings[i].outs;
+        reply = stats(100, 0, 1);
+        CHECK(reply.stats.lines[4].kind == STUDIO_READONLY_PITCHING);
+        CHECK(reply.stats.lines[4].counts[STUDIO_PITCHING_OUTS] == innings[i].sum);
+        CHECK(reply.stats.lines[4].counts[STUDIO_PITCHING_SO] == 41);
+    }
+    put16(batting[0], 0x34, -3);
+    put32(batting[0], 0x24, -7);
+    reply = stats(100, 0, 1);
+    CHECK(reply.stats.lines[0].counts[STUDIO_BATTING_AB] == -3);
+    CHECK(reply.stats.lines[0].team_id == -7);
+
+    /* Excluded lines do not use up the limit. */
+    for (int i = 0; i < LINES; i++)
+        set_line(batting[i], 2025, KBO_CLUB, KBO, 1);
+    set_line_counts(LINES, 0);
+    CHECK(stats(100, 0, 1).stats.line_count == 1);
 
     set_line_counts(0, 32);
     CHECK(stats(100, 0, 1).stats.line_count == 31); /* one place is empty */

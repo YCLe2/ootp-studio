@@ -132,10 +132,13 @@ static Mock new_mock(void)
                                           : STUDIO_READONLY_BATTING;
         mock.stats.lines[i].league_id = 203;
         mock.stats.lines[i].team_id = i * ORG;
+        mock.stats.lines[i].status = STUDIO_READONLY_LINE_OK;
+        strlcpy(mock.stats.lines[i].league_name, "MLB", STUDIO_READONLY_NAME_SIZE);
         mock.stats.lines[i].level = 1;
         for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
             mock.stats.lines[i].counts[k] = 100 * i + k - 2; /* some negative */
     }
+    memset(mock.stats.lines[1].league_name, 0, STUDIO_READONLY_NAME_SIZE);
     strlcpy(mock.stats.lines[1].league_name, "리그 É", STUDIO_READONLY_NAME_SIZE);
     return mock;
 }
@@ -583,8 +586,15 @@ static void test_stats(void)
         CHECK(ask(&mock, stats_for(&mock)).code ==
               (i < 2 ? codes[i] : STUDIO_READONLY_PROVIDER_ERROR));
     }
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 15; i++) {
         mock = new_mock();
+        if (i >= 10) { /* an excluded line that says more than it may */
+            memset(&mock.stats.lines[1], 0, sizeof mock.stats.lines[1]);
+            mock.stats.lines[1].kind = STUDIO_READONLY_BATTING;
+            mock.stats.lines[1].status = STUDIO_READONLY_LINE_EXCLUDED;
+            if (i == 10)
+                CHECK(ask(&mock, stats_for(&mock)).code == STUDIO_READONLY_OK);
+        }
         switch (i) {
         case 0: mock.stats.season = 2028; break; /* not the one asked for */
         case 1: mock.stats.league_id = 0; break;
@@ -594,7 +604,13 @@ static void test_stats(void)
         case 5: mock.stats.line_count = STUDIO_READONLY_MAX_STATS_LINES + 1; break;
         case 6: mock.stats.lines[1].player = 2; break;
         case 7: mock.stats.lines[1].kind = 3; break;
-        case 8: mock.stats.lines[1].team_id = -1; break;
+        case 8: mock.stats.lines[1].league_name[0] = 0; break;
+        case 9: mock.stats.lines[1].status = 0; break;
+        case 10: mock.stats.lines[1].counts[11] = 1; break;
+        case 11: mock.stats.lines[1].team_id = 1; break;
+        case 12: mock.stats.lines[1].level = 1; break;
+        case 13: mock.stats.lines[1].league_name[0] = 'K'; break;
+        case 14: mock.stats.lines[1].status = 3; break;
         }
         CHECK(ask(&mock, stats_for(&mock)).code == STUDIO_READONLY_PROVIDER_ERROR);
     }
@@ -626,7 +642,7 @@ static void test_stats(void)
         {RESPONSE_HEADER + 35, 3},       /* players */
         {RESPONSE_HEADER + 39, 1},       /* lines */
         {RESPONSE_HEADER + 40, 0xff},    /* a player's ID */
-        {RESPONSE_HEADER + 40 + 24 + 131, 'x'} /* a name without an end */
+        {RESPONSE_HEADER + 40 + 24 + 135, 'x'} /* a name without an end */
     };
     request = stats_for(&mock);
     for (size_t i = 0; i <= sizeof changes / sizeof changes[0]; i++) {

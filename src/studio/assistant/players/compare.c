@@ -17,7 +17,8 @@ static bool is_damaged(StudioReadonlyKind kind, const int32_t *c)
             return true;
     if (kind == STUDIO_READONLY_BATTING)
         return c[STUDIO_BATTING_H] > c[STUDIO_BATTING_AB] ||
-               c[STUDIO_BATTING_SO] > c[STUDIO_BATTING_AB] ||
+               /* No at-bat is both. This covers more strikeouts than at-bats too. */
+               c[STUDIO_BATTING_H] + c[STUDIO_BATTING_SO] > c[STUDIO_BATTING_AB] ||
                c[STUDIO_BATTING_2B] + c[STUDIO_BATTING_3B] + c[STUDIO_BATTING_HR] >
                    c[STUDIO_BATTING_H] ||
                c[STUDIO_BATTING_AB] + c[STUDIO_BATTING_BB] + c[STUDIO_BATTING_HBP] +
@@ -135,7 +136,7 @@ void studio_compare(const StudioStatsView *view, StudioReadonlyKind kind,
     for (uint32_t i = 0; i < stats->line_count; i++) {
         if (stats->lines[i].league_id != out->league_id)
             continue;
-        if (stats->lines[i].league_name[0] == '\0') {
+        if (stats->lines[i].status != STUDIO_READONLY_LINE_OK) {
             out->outcome = STUDIO_COMPARE_BAD_LEAGUE;
             return;
         }

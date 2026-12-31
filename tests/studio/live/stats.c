@@ -60,6 +60,11 @@ int main(int argc, char **argv)
             printf("P\t%d\t%u\t%d\n", s->players[k].player_id, s->players[k].birth_date,
                    s->players[k].position);
         for (uint32_t k = 0; k < s->line_count; k++) {
+            if (s->lines[k].status != STUDIO_READONLY_LINE_OK) {
+                printf("X\t%d\t%d\t%d\n", s->players[s->lines[k].player].player_id,
+                       s->lines[k].kind, s->lines[k].league_id);
+                continue;
+            }
             printf("L\t%d\t%d\t%d\t%d\t%d", s->players[s->lines[k].player].player_id,
                    s->lines[k].kind, s->lines[k].league_id, s->lines[k].team_id,
                    s->lines[k].level);

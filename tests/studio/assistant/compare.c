@@ -40,9 +40,12 @@ static int32_t *add(uint32_t player, int32_t kind, int32_t league_id, int32_t te
     view.stats.lines[i].kind = kind;
     view.stats.lines[i].league_id = league_id;
     view.stats.lines[i].team_id = team_id;
+    view.stats.lines[i].status = league_id == KBO ? STUDIO_READONLY_LINE_EXCLUDED
+                                                   : STUDIO_READONLY_LINE_OK;
     if (league_id != KBO)
         strlcpy(view.stats.lines[i].league_name, league_id == MLB ? "MLB" : "IL", 64);
-    memcpy(view.stats.lines[i].counts, counts, sizeof view.stats.lines[i].counts);
+    if (league_id != KBO)
+        memcpy(view.stats.lines[i].counts, counts, sizeof view.stats.lines[i].counts);
     return view.stats.lines[i].counts;
 }
 
@@ -146,7 +149,9 @@ static void test_states(void)
 
     static const struct { StudioReadonlyKind kind; int at; int32_t value; } bad[] = {
         {BAT, STUDIO_BATTING_H, 521}, /* A15 */
-        {BAT, STUDIO_BATTING_SO, 521}, {BAT, STUDIO_BATTING_2B, 130},
+        {BAT, STUDIO_BATTING_SO, 521},
+        {BAT, STUDIO_BATTING_SO, 365}, /* 156 hits, and 364 other at-bats */
+        {BAT, STUDIO_BATTING_2B, 130},
         {BAT, STUDIO_BATTING_PA, 599}, {BAT, STUDIO_BATTING_BB, -1},
         {BAT, STUDIO_BATTING_G, 100001}, {PITCH, STUDIO_PITCHING_HR, 161},
         {PITCH, STUDIO_PITCHING_GS, 31}, {PITCH, STUDIO_PITCHING_OUTS, -1}};
@@ -194,6 +199,35 @@ static void test_pitching(void)
     CHECK(result.sides[0].counts[STUDIO_PITCHING_ER] == 3);
     CHECK(isnan(result.sides[0].rates[STUDIO_PITCHING_ERA]));
     CHECK(isnan(result.sides[0].rates[STUDIO_PITCHING_HR9]));
+}
+
+/* A18: nothing but the record a bad line belongs to is held back. */
+static void test_scope(void)
+{
+    reset();
+    for (uint32_t i = 0; i < 2; i++) {
+        add(i, BAT, MLB, CLUB, regular);
+        add(i, BAT, AAA, CLUB, bench);
+        add(i, PITCH, MLB, CLUB, starter);
+    }
+    view.stats.lines[0].counts[STUDIO_BATTING_H] = 521;
+    compare(BAT, 0, 0);
+    CHECK(result.outcome == STUDIO_COMPARE_UNSCALED);
+    CHECK(result.sides[0].state == STUDIO_RECORD_DAMAGED);
+    CHECK(result.sides[1].state == STUDIO_RECORD_OK);
+    CHECK(result.sides[1].counts[STUDIO_BATTING_H] == 156);
+    CHECK(near(result.sides[1].rates[STUDIO_BATTING_AVG], 0.3));
+    compare(BAT, AAA, 0);
+    CHECK(result.outcome == STUDIO_COMPARE_SCALED);
+    compare(PITCH, 0, 0);
+    CHECK(result.outcome == STUDIO_COMPARE_SCALED);
+
+    /* As many hits and strikeouts as at-bats is possible. */
+    reset();
+    add(0, BAT, MLB, CLUB, regular)[STUDIO_BATTING_SO] = 364;
+    add(1, BAT, MLB, CLUB, regular);
+    compare(BAT, 0, 0);
+    CHECK(result.outcome == STUDIO_COMPARE_SCALED);
 }
 
 /* A05 and A09: the lines decide, not the position. */
@@ -261,6 +295,7 @@ int main(void)
     test_leagues();
     test_states();
     test_pitching();
+    test_scope();
     test_two_way();
     test_input();
     puts("studio player compare: ok");

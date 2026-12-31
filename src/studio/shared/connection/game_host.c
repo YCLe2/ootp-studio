@@ -699,14 +699,29 @@ static void read_pitching(const uint8_t *line, int32_t *counts)
 {
     counts[STUDIO_PITCHING_G] = line[0x4f];            /* "g" */
     counts[STUDIO_PITCHING_GS] = line[0x50];           /* "gs" */
-    /* "outs": whole innings "ip" and the outs beyond them, "ipf" */
-    counts[STUDIO_PITCHING_OUTS] = read16(line + 0x34) * 3 + line[0x4e];
+    /* "outs": whole innings "ip" and the outs beyond them, "ipf". The game would add
+     * up 7 of those too; here it is no number of innings. */
+    const int32_t innings = read16(line + 0x34);
+    const uint8_t outs = line[0x4e];
+    counts[STUDIO_PITCHING_OUTS] =
+        innings < 0 || outs > 2 ? STUDIO_READONLY_BAD_COUNT : innings * 3 + outs;
     counts[STUDIO_PITCHING_H] = read16(line + 0x3a);   /* "ha" */
     counts[STUDIO_PITCHING_HR] = line[0x59];           /* "hra" */
     counts[STUDIO_PITCHING_BB] = read16(line + 0x42);  /* "bb" */
     counts[STUDIO_PITCHING_SO] = read16(line + 0x3c);  /* "k" */
     counts[STUDIO_PITCHING_HBP] = line[0x5e];          /* "hp" */
     counts[STUDIO_PITCHING_ER] = read16(line + 0x46);  /* "er" */
+}
+
+static bool has_excluded(const StudioReadonlyStats *stats, uint32_t position,
+                         int32_t kind, int32_t league_id)
+{
+    for (uint32_t i = 0; i < stats->line_count; i++)
+        if (stats->lines[i].status == STUDIO_READONLY_LINE_EXCLUDED &&
+            stats->lines[i].player == position && stats->lines[i].kind == kind &&
+            stats->lines[i].league_id == league_id)
+            return true;
+    return false;
 }
 
 /* Adds the player's lines of the season to out. */
@@ -726,32 +741,37 @@ static StudioReadonlyCode copy_lines(const StudioTeamSnapshot *snapshot,
     uint64_t *pointers = read_pointers(table, count, MAX_PLAYER_LINES);
     if (pointers == NULL)
         return STUDIO_READONLY_PROVIDER_ERROR;
-    for (int32_t i = 0; code == STUDIO_READONLY_OK && i < count; i++) {
+    for (int32_t i = 0; i < count; i++) {
         uint8_t line[LINE_PITCHING_END] = {0};
         if (pointers[i] == 0)
             continue;
         if (!copy(pointers[i] + LINE_YEAR, line + LINE_YEAR,
                   (batting ? LINE_BATTING_END : LINE_PITCHING_END) - LINE_YEAR)) {
             code = STUDIO_READONLY_PROVIDER_ERROR;
-        } else if (read16(line + LINE_YEAR) != out->season ||
-                   line[LINE_SPLIT] != SPLIT_ALL) {
-            continue;
-        } else if (out->line_count == STUDIO_READONLY_MAX_STATS_LINES) {
-            code = STUDIO_READONLY_TOO_MANY_LINES;
-        } else {
-            const uint32_t k = out->line_count++;
-            out->lines[k].player = position;
-            out->lines[k].kind = kind;
-            out->lines[k].league_id = read32(line + LINE_LEAGUE);
-            out->lines[k].team_id = read32(line + LINE_TEAM);
-            out->lines[k].level = line[LINE_LEVEL];
-            (batting ? read_batting : read_pitching)(line, out->lines[k].counts);
-            const char *name =
-                studio_team_league_name(snapshot, out->lines[k].league_id);
-            if (name != NULL)
-                strlcpy(out->lines[k].league_name, name,
-                        sizeof out->lines[k].league_name);
+            break;
         }
+        if (read16(line + LINE_YEAR) != out->season || line[LINE_SPLIT] != SPLIT_ALL)
+            continue;
+        const int32_t league_id = read32(line + LINE_LEAGUE);
+        const char *name = studio_team_league_name(snapshot, league_id);
+        if (name == NULL && has_excluded(out, position, kind, league_id))
+            continue;
+        if (out->line_count == STUDIO_READONLY_MAX_STATS_LINES) {
+            code = STUDIO_READONLY_TOO_MANY_LINES;
+            break;
+        }
+        const uint32_t k = out->line_count++;
+        out->lines[k].player = position;
+        out->lines[k].kind = kind;
+        out->lines[k].league_id = league_id;
+        out->lines[k].status = STUDIO_READONLY_LINE_EXCLUDED;
+        if (name == NULL)
+            continue;
+        out->lines[k].status = STUDIO_READONLY_LINE_OK;
+        out->lines[k].team_id = read32(line + LINE_TEAM);
+        out->lines[k].level = line[LINE_LEVEL];
+        (batting ? read_batting : read_pitching)(line, out->lines[k].counts);
+        strlcpy(out->lines[k].league_name, name, sizeof out->lines[k].league_name);
     }
     free(pointers);
     return code;

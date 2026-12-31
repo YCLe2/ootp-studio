@@ -35,12 +35,14 @@
  *             padded with at least one zero
  *   player    player_id:u32 birth_date:u32 position:u32, in the order asked
  *   line      player:u32 (0 or 1, the order asked) kind:u32 league_id:u32 team_id:u32
- *             level:u32 counts:i32[12] league_name:64, as the names above
+ *             level:u32 status:u32 counts:i32[12] league_name:64, as the names above
  *   identity  generation:u64 organization_id:u32 team_id:u32 date:u32
  * Flag bit 0 means the roster was truncated. Any code but OK has no payload.
  *
  * STATS sends the season lines as the game keeps them, one per club and league and
- * sometimes more, without adding them up or judging them: see players/compare.h.
+ * sometimes more, without adding them up: see players/compare.h. Lines of a league
+ * that is not supported are not sent. One line per player, kind and league says that
+ * they exist, so that they are not taken for an empty record.
  */
 enum {
     STUDIO_READONLY_VERSION = 3, /* 1 had no names, 2 no stats */
@@ -115,6 +117,17 @@ typedef enum {
     STUDIO_READONLY_PITCHING = 2
 } StudioReadonlyKind;
 
+typedef enum {
+    STUDIO_READONLY_LINE_OK = 1,
+    /* The KBO, or a league the save does not name. Only player, kind and league_id are
+     * set; the rest, the counts and the name included, is zero. */
+    STUDIO_READONLY_LINE_EXCLUDED = 2
+} StudioReadonlyLineStatus;
+
+/* Stands for a count that the game's data cannot give, such as outs from 33 innings
+ * and 7 outs. Any negative count makes a line damaged. */
+enum { STUDIO_READONLY_BAD_COUNT = -1 };
+
 /* Positions in counts. The rest of the array is zero. */
 enum {
     STUDIO_BATTING_G, STUDIO_BATTING_PA, STUDIO_BATTING_AB, STUDIO_BATTING_H,
@@ -144,10 +157,10 @@ typedef struct {
         uint32_t player; /* Position in players. */
         int32_t kind;    /* StudioReadonlyKind */
         int32_t league_id;
-        int32_t team_id; /* Zero: the game does not say which club. */
+        int32_t team_id; /* Not above zero: the game does not say which club. */
         int32_t level;
+        int32_t status; /* StudioReadonlyLineStatus */
         int32_t counts[STUDIO_READONLY_MAX_COUNTS];
-        /* Empty for the KBO and for a league the save does not name. */
         char league_name[STUDIO_READONLY_NAME_SIZE];
     } lines[STUDIO_READONLY_MAX_STATS_LINES];
 } StudioReadonlyStats;

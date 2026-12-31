@@ -21,7 +21,7 @@ enum {
     STATS_REQUEST = IDENTITY_SIZE + 16,
     STATS_PREFIX = IDENTITY_SIZE + 20,
     STATS_PLAYER = 12,
-    LINE_COUNTS = 20,
+    LINE_COUNTS = 24,
     LINE_NAME = LINE_COUNTS + 4 * STUDIO_READONLY_MAX_COUNTS,
     LINE_SIZE = LINE_NAME + STUDIO_READONLY_NAME_SIZE,
     FLAG_TRUNCATED = 1
@@ -183,6 +183,26 @@ static bool query_valid(const StudioReadonlyStatsQuery *query)
     return true;
 }
 
+/* An excluded line must not carry anything of the record. */
+static bool line_valid(const StudioReadonlyStats *stats, uint32_t i)
+{
+    if (stats->lines[i].player >= stats->player_count ||
+        (stats->lines[i].kind != STUDIO_READONLY_BATTING &&
+         stats->lines[i].kind != STUDIO_READONLY_PITCHING))
+        return false;
+    if (stats->lines[i].status == STUDIO_READONLY_LINE_OK)
+        return stats->lines[i].league_id > 0 && stats->lines[i].level >= 0 &&
+               stats->lines[i].league_name[0] != '\0';
+    if (stats->lines[i].status != STUDIO_READONLY_LINE_EXCLUDED ||
+        stats->lines[i].team_id != 0 || stats->lines[i].level != 0 ||
+        stats->lines[i].league_name[0] != '\0')
+        return false;
+    for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
+        if (stats->lines[i].counts[k] != 0)
+            return false;
+    return true;
+}
+
 static bool stats_valid(const StudioReadonlyStats *stats,
                         const StudioReadonlyStatsQuery *query)
 {
@@ -197,11 +217,7 @@ static bool stats_valid(const StudioReadonlyStats *stats,
             !date_valid(stats->players[i].birth_date) || stats->players[i].position < 0)
             return false;
     for (uint32_t i = 0; i < stats->line_count; i++)
-        if (stats->lines[i].player >= stats->player_count ||
-            (stats->lines[i].kind != STUDIO_READONLY_BATTING &&
-             stats->lines[i].kind != STUDIO_READONLY_PITCHING) ||
-            stats->lines[i].league_id <= 0 || stats->lines[i].team_id < 0 ||
-            stats->lines[i].level < 0)
+        if (!line_valid(stats, i))
             return false;
     return true;
 }
@@ -227,6 +243,7 @@ static uint32_t put_stats(uint8_t *p, const StudioReadonlyStats *stats)
         put32(p + 8, (uint32_t)stats->lines[i].league_id);
         put32(p + 12, (uint32_t)stats->lines[i].team_id);
         put32(p + 16, (uint32_t)stats->lines[i].level);
+        put32(p + 20, (uint32_t)stats->lines[i].status);
         for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
             put32(p + LINE_COUNTS + 4 * k, (uint32_t)stats->lines[i].counts[k]);
         put_name(p + LINE_NAME, stats->lines[i].league_name);
@@ -268,6 +285,7 @@ static bool get_stats(const uint8_t *p, uint32_t size, StudioReadonlyStats *out)
         out->lines[i].league_id = get_signed(p + 8);
         out->lines[i].team_id = get_signed(p + 12);
         out->lines[i].level = get_signed(p + 16);
+        out->lines[i].status = get_signed(p + 20);
         for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
             out->lines[i].counts[k] = get_signed(p + LINE_COUNTS + 4 * k);
         if (!get_name(p + LINE_NAME, out->lines[i].league_name))

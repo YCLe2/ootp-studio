@@ -55,7 +55,8 @@ typedef struct {
 
 typedef enum {
     STUDIO_COMPARE_BAD_INPUT = 0, /* Not two players, an unknown kind or target. */
-    STUDIO_COMPARE_BAD_LEAGUE,    /* The KBO, or a league the save does not name. */
+    STUDIO_COMPARE_BAD_LEAGUE,    /* There are lines, but the league is not supported:
+                                   * the KBO, or one the save does not name. */
     STUDIO_COMPARE_UNSCALED,      /* See the states of the two sides. */
     STUDIO_COMPARE_SCALED
 } StudioCompareOutcome;
@@ -73,7 +74,9 @@ typedef struct {
 /*
  * League 0 is the managed club's. Lines of other leagues are never added to it.
  * Target 0 is the smaller playing time of the two; otherwise up to MAX_PA or
- * MAX_OUTS. Nobody is scaled unless both sides are OK.
+ * MAX_OUTS. Nobody is scaled unless both sides are OK. A line that is damaged or has
+ * no club holds back its own player, kind, season and league only: what the other side
+ * did is still there.
  */
 void studio_compare(const StudioStatsView *view, StudioReadonlyKind kind,
                     int32_t league_id, int32_t target, StudioComparison *out);
