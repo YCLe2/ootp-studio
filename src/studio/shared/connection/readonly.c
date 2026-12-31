@@ -15,7 +15,9 @@ enum {
     RESPONSE_HEADER = 16,
     IDENTITY_SIZE = 20,
     ROSTER_PREFIX = IDENTITY_SIZE + 4, /* Identity plus limit or count. */
-    ROW_SIZE = 8,
+    ROW_SIZE = STUDIO_READONLY_ROW_SIZE,
+    ROW_NAME = 8,
+    ROW_ORIGINAL_NAME = ROW_NAME + STUDIO_READONLY_NAME_SIZE,
     FLAG_TRUNCATED = 1
 };
 
@@ -58,6 +60,20 @@ static void put_identity(uint8_t *p, const StudioReadonlyIdentity *id)
     put32(p + 8, (uint32_t)id->organization_id);
     put32(p + 12, (uint32_t)id->team_id);
     put32(p + 16, id->date);
+}
+
+/* The field is already zeroed. */
+static void put_name(uint8_t *p, const char *name)
+{
+    if (name != NULL)
+        memcpy(p, name, strnlen(name, STUDIO_READONLY_NAME_SIZE - 1));
+}
+
+/* False if the text does not end within the field. */
+static bool get_name(const uint8_t *p, char out[STUDIO_READONLY_NAME_SIZE])
+{
+    memcpy(out, p, STUDIO_READONLY_NAME_SIZE);
+    return out[STUDIO_READONLY_NAME_SIZE - 1] == '\0';
 }
 
 static StudioReadonlyIdentity get_identity(const uint8_t *p)
@@ -133,8 +149,11 @@ static StudioReadonlyCode collect(const StudioReadonlyProvider *provider,
         }
         if (!date_valid(player.birth_date))
             return STUDIO_READONLY_PROVIDER_ERROR;
-        put32(rows + *count * ROW_SIZE, (uint32_t)player.player_id);
-        put32(rows + *count * ROW_SIZE + 4, player.birth_date);
+        uint8_t *row = rows + *count * ROW_SIZE;
+        put32(row, (uint32_t)player.player_id);
+        put32(row + 4, player.birth_date);
+        put_name(row + ROW_NAME, player.name);
+        put_name(row + ROW_ORIGINAL_NAME, player.original_name);
         ++*count;
     }
     return STUDIO_READONLY_SCAN_LIMIT;
@@ -373,7 +392,9 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
         reply->players[i].player_id = get_id(row);
         reply->players[i].birth_date = get32(row + 4);
         if (reply->players[i].player_id <= 0 ||
-            !date_valid(reply->players[i].birth_date))
+            !date_valid(reply->players[i].birth_date) ||
+            !get_name(row + ROW_NAME, reply->players[i].name) ||
+            !get_name(row + ROW_ORIGINAL_NAME, reply->players[i].original_name))
             return false;
     }
     return true;

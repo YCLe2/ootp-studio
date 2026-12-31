@@ -42,6 +42,17 @@ static StudioBuildEvidence find_build(void)
     return STUDIO_BUILD_UNKNOWN;
 }
 
+/* Sees every load of a save, whatever else is going on (game_host.h). */
+static void *watch(void *user)
+{
+    (void)user;
+    for (;;) {
+        studio_game_host_watch(&host);
+        usleep(STUDIO_GAME_WATCH_INTERVAL_MS * 1000);
+    }
+    return NULL;
+}
+
 /* Reading needs no thread of the game (game_host.h), so none is ever kept waiting,
  * and a busy game does not delay an answer. */
 static void *serve(void *user)
@@ -57,7 +68,7 @@ __attribute__((constructor)) static void attach(void)
 {
     const char *path = getenv("OOTP_STUDIO_SOCKET");
     uint64_t first_generation;
-    pthread_t thread;
+    pthread_t thread, watcher;
 
     /* Programs the game starts must not load the library too. */
     unsetenv("DYLD_INSERT_LIBRARIES");
@@ -73,7 +84,12 @@ __attribute__((constructor)) static void attach(void)
                            first_generation);
     const StudioReadonlyProvider provider = studio_game_host_provider(&host);
     if (!studio_readonly_start(&engine, &provider) ||
-        pthread_create(&thread, NULL, serve, (void *)(intptr_t)listener) != 0) {
+        pthread_create(&watcher, NULL, watch, NULL) != 0) {
+        close(listener);
+        return;
+    }
+    pthread_detach(watcher);
+    if (pthread_create(&thread, NULL, serve, (void *)(intptr_t)listener) != 0) {
         close(listener);
         return;
     }

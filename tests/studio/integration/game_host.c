@@ -24,14 +24,41 @@ enum { TEAMS = 5, LEAGUES = 3, PLAYERS = 8, FIRST_GENERATION = 41 };
 enum { CLUB = 1, FARM = 2, OTHER = 3, KBO_CLUB = 4, GONE = 5 };
 enum { MLB = 203, AAA = 204, KBO = 120 };
 
-/* Only the two globals need to be at their distance from each other. */
+/* Only the globals need to be at their distance from each other. */
 static uint8_t globals[STUDIO_GAME_DATABASE_ADDRESS -
-                       STUDIO_GAME_PT_ACTIVE_ADDRESS + 8];
+                       STUDIO_GAME_LOAD_RESULT_ADDRESS + 8];
+static uint8_t *const pt_active =
+    globals + (STUDIO_GAME_PT_ACTIVE_ADDRESS - STUDIO_GAME_LOAD_RESULT_ADDRESS);
 static uint8_t database[0x3200], world[0x500], manager[0x100];
 static uint8_t team[TEAMS][0x4500], league[LEAGUES][0x4f00];
 static uint8_t player[PLAYERS][0x100];
 static void *team_table[TEAMS + 1], *league_table[LEAGUES], *player_table[PLAYERS + 1];
+static uint8_t first_name[PLAYERS][0x40], last_name[PLAYERS][0x40];
 static StudioGameHost host;
+
+/* The host's clock. A test can have something happen the nth time it is read, which
+ * is in the middle of a request. */
+static uint64_t now;
+static void (*interrupt)(void);
+static int interrupt_after;
+
+static uint64_t test_clock(void)
+{
+    if (interrupt != NULL && --interrupt_after == 0) {
+        void (*const run)(void) = interrupt;
+        interrupt = NULL;
+        run();
+    }
+    return now;
+}
+
+static void pass(uint64_t milliseconds) { now += milliseconds * 1000000; }
+
+static void watch(void)
+{
+    pass(STUDIO_GAME_WATCH_INTERVAL_MS);
+    studio_game_host_watch(&host);
+}
 
 static void put(void *base, size_t at, const void *value, size_t size)
 {
@@ -63,12 +90,27 @@ static void set_league(int i, int32_t id, const char *name, const char *abbrevia
     league_table[i] = league[i];
 }
 
+static void set_load_result(int32_t v) { put32(globals, 0, v); }
+
+/* Every object stays where it was. */
+static void reload(void)
+{
+    set_load_result(1);
+    watch();
+    set_load_result(2);
+    watch();
+}
+
 static void set_player(int i, int32_t id, int32_t team_id)
 {
     put32(player[i], 0xb4, id);
     put32(player[i], 0x58, team_id);
     set_date(player[i] + 0x38, 2000, 2, (uint8_t)(20 + i));
     player_table[i] = player[i];
+    put_pointer(player[i], 0x08, first_name[i]);
+    put_pointer(player[i], 0x10, last_name[i]);
+    put_pointer(first_name[i], 0x18, "Jos\xe9");
+    put_pointer(last_name[i], 0x18, "Ram\xedrez");
 }
 
 static void open_save(void)
@@ -87,6 +129,8 @@ static void reset(void)
     memset(team, 0, sizeof team);
     memset(league, 0, sizeof league);
     memset(player, 0, sizeof player);
+    memset(first_name, 0, sizeof first_name);
+    memset(last_name, 0, sizeof last_name);
 
     set_team(0, CLUB, 0, MLB);
     set_team(1, FARM, CLUB, AAA);
@@ -124,6 +168,7 @@ static void reset(void)
     put_pointer(world, 0x260, league_table);
     put32(world, 0x26c, LEAGUES);
     put32(manager, 0x58, CLUB);
+    set_load_result(2);
     open_save();
 }
 
@@ -131,12 +176,16 @@ static void start(StudioBuildEvidence build)
 {
     studio_game_host_stop(&host);
     studio_game_host_start(&host, build,
-                           (uint64_t)(uintptr_t)globals - STUDIO_GAME_PT_ACTIVE_ADDRESS,
+                           (uint64_t)(uintptr_t)globals - STUDIO_GAME_LOAD_RESULT_ADDRESS,
                            FIRST_GENERATION);
+    now = 1;
+    interrupt = NULL;
+    host.clock = test_clock;
+    watch();
 }
 
 /* One request through the real engine and client. */
-static StudioReadonlyReply ask(StudioReadonlyRequest request)
+static StudioReadonlyReply ask_unwatched(StudioReadonlyRequest request)
 {
     const StudioReadonlyProvider provider = studio_game_host_provider(&host);
     StudioReadonlyEngine engine;
@@ -150,6 +199,12 @@ static StudioReadonlyReply ask(StudioReadonlyRequest request)
     close(fd[0]);
     close(fd[1]);
     return reply;
+}
+
+static StudioReadonlyReply ask(StudioReadonlyRequest request)
+{
+    watch();
+    return ask_unwatched(request);
 }
 
 static StudioReadonlyReply status(void)
@@ -237,7 +292,7 @@ static void test_denied(void)
     expect_status(STUDIO_READONLY_DENIED);
 
     fresh();
-    globals[0] = 1; /* Perfect Team */
+    *pt_active = 1; /* Perfect Team */
     expect_status(STUDIO_READONLY_DENIED);
     fresh();
     world[0x414] = 1;
@@ -261,6 +316,17 @@ static void test_denied(void)
     fresh();
     put_pointer(database, 0x3010, "");
     expect_status(STUDIO_READONLY_DENIED);
+
+    /* Never loaded (a new game), loading, and failed loads. */
+    static const int results[] = {0, 1, 4, 5, 6, 0xe, 0x10, 0x11, -1};
+    for (size_t i = 0; i < sizeof results / sizeof results[0]; i++) {
+        fresh();
+        set_load_result(results[i]);
+        expect_status(STUDIO_READONLY_DENIED);
+    }
+    fresh();
+    set_load_result(3);
+    expect_status(STUDIO_READONLY_OK);
 }
 
 /* An unknown build is refused before any address is followed. */
@@ -329,6 +395,130 @@ static void test_generation(void)
     start(STUDIO_BUILD_CONFIRMED);
     host.generation = UINT64_MAX;
     CHECK(status().identity.generation == 1);
+}
+
+/* A save loaded again with every object at its old address and the same date. */
+static void test_reload(void)
+{
+    fresh();
+    const StudioReadonlyIdentity first = status().identity;
+    reload(); /* nobody asked meanwhile */
+    CHECK(roster(first).code == STUDIO_READONLY_STALE);
+    const StudioReadonlyIdentity second = status().identity;
+    CHECK(second.generation > first.generation);
+    CHECK(second.date == first.date && second.team_id == first.team_id);
+
+    /* Back and forth never brings an old generation back. */
+    uint64_t last = second.generation;
+    for (int i = 0; i < 50; i++) {
+        reload();
+        CHECK(roster(first).code == STUDIO_READONLY_STALE);
+        CHECK(roster(second).code == STUDIO_READONLY_STALE);
+        const uint64_t generation = status().identity.generation;
+        CHECK(generation > last);
+        last = generation;
+    }
+
+    /* Closed and loaded, with only one look at each. */
+    StudioReadonlyIdentity identity = status().identity;
+    close_save();
+    set_load_result(0);
+    watch();
+    open_save();
+    set_load_result(3);
+    CHECK(roster(identity).code == STUDIO_READONLY_STALE);
+
+    /* In the middle of a request: before its players, and between their copies and
+     * the last check. Nothing of either save is returned under the old identity. */
+    for (int at = 1; at <= 3; at++) {
+        fresh();
+        identity = status().identity;
+        watch();
+        interrupt = reload;
+        interrupt_after = at;
+        const StudioReadonlyReply reply = ask_unwatched(
+            (StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256});
+        CHECK(interrupt == NULL);
+        CHECK(reply.code == STUDIO_READONLY_STALE ||
+              reply.code == STUDIO_READONLY_PROVIDER_ERROR);
+        CHECK(reply.count == 0);
+        CHECK(status().identity.generation > identity.generation);
+    }
+}
+
+static void test_watch(void)
+{
+    /* Nobody watching: no answer, rather than one that may be of another save. */
+    fresh();
+    const StudioReadonlyIdentity identity = status().identity;
+    const StudioReadonlyRequest request = {STUDIO_READONLY_ROSTER, identity, 256};
+    pass(STUDIO_GAME_WATCH_LIMIT_MS);
+    CHECK(ask_unwatched(request).code == STUDIO_READONLY_OK);
+    pass(1);
+    CHECK(ask_unwatched(request).code == STUDIO_READONLY_PROVIDER_ERROR);
+    CHECK(status().identity.generation > identity.generation);
+
+    fresh();
+    const StudioReadonlyIdentity before = status().identity;
+    pass(STUDIO_GAME_WATCH_LIMIT_MS - STUDIO_GAME_WATCH_INTERVAL_MS);
+    CHECK(roster(before).code == STUDIO_READONLY_OK);
+    pass(STUDIO_GAME_WATCH_LIMIT_MS); /* a pause that could hide a load */
+    CHECK(roster(before).code == STUDIO_READONLY_STALE);
+
+    reset();
+    start(STUDIO_BUILD_CONFIRMED);
+    atomic_store(&host.watched_at, 0); /* never watched */
+    CHECK(ask_unwatched((StudioReadonlyRequest){.command = STUDIO_READONLY_STATUS})
+              .code == STUDIO_READONLY_PROVIDER_ERROR);
+
+    /* The known limit: a close and load that both fit between two looks and put
+     * everything back are not seen. Real ones took seconds. */
+    fresh();
+    const StudioReadonlyIdentity missed = status().identity;
+    set_load_result(1);
+    set_load_result(2);
+    CHECK(roster(missed).code == STUDIO_READONLY_OK);
+}
+
+static void test_player_names(void)
+{
+    fresh();
+    put_pointer(first_name[6], 0x30, "\1,c601,cc2c\1");
+    put_pointer(last_name[6], 0x30, "\1,c774\1");
+    StudioReadonlyReply reply = roster(status().identity);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+    CHECK(strcmp(reply.players[0].name, "José Ramírez") == 0);
+    CHECK(strcmp(reply.players[0].original_name, "José Ramírez") == 0);
+    CHECK(strcmp(reply.players[1].name, "영찬 이") == 0);
+    CHECK(strcmp(reply.players[1].original_name, "José Ramírez") == 0);
+
+    put_pointer(first_name[6], 0x18, NULL); /* one part only */
+    put_pointer(player[0], 0x08, NULL);
+    put_pointer(player[0], 0x10, NULL); /* no name is not an error */
+    reply = roster(status().identity);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+    CHECK(reply.players[0].name[0] == '\0');
+    CHECK(strcmp(reply.players[1].original_name, "Ramírez") == 0);
+
+    /* Too long for a row: cut between characters, never within one. */
+    static char wide[101];
+    memset(wide, 0xe9, 100);
+    put_pointer(player[0], 0x08, first_name[0]);
+    put_pointer(first_name[0], 0x18, wide);
+    reply = roster(status().identity);
+    CHECK(reply.code == STUDIO_READONLY_OK);
+    CHECK(strlen(reply.players[0].name) == 62);
+
+    const StudioReadonlyIdentity identity = status().identity;
+    put_pointer(first_name[0], 0x18, (void *)8);
+    CHECK(roster(identity).code == STUDIO_READONLY_PROVIDER_ERROR);
+    put_pointer(player[0], 0x08, (void *)8);
+    CHECK(roster(identity).code == STUDIO_READONLY_PROVIDER_ERROR);
+    set_player(5, 105, OTHER); /* names of other teams are not read */
+    put_pointer(player[0], 0x08, first_name[0]);
+    put_pointer(first_name[0], 0x18, "A");
+    put_pointer(player[5], 0x08, (void *)8);
+    CHECK(roster(identity).code == STUDIO_READONLY_OK);
 }
 
 static void test_bad_memory(void)
@@ -492,6 +682,9 @@ int main(void)
     test_denied();
     test_build();
     test_generation();
+    test_reload();
+    test_watch();
+    test_player_names();
     test_bad_memory();
     test_names();
     test_other_thread();
