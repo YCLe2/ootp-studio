@@ -5,12 +5,12 @@
 #include <stddef.h>
 
 /*
- * MLB single-player eligibility policy, shared by Assistant and Editor. A modern
- * standard start needs modern MLB; a historical start needs historical MLB.
+ * Single-player eligibility policy, shared by Assistant and Editor. Every
+ * league is supported except the KBO. How the save was started does not matter.
  *
  * Callers supply evidence, never guesses: leave a field UNKNOWN (zero) unless
- * it was positively confirmed. Do not derive evidence from dates or names.
- * Eligibility is only a precondition; it never grants edit permission.
+ * it was positively confirmed. Eligibility is only a precondition; it never
+ * grants edit permission.
  */
 
 typedef enum {
@@ -31,46 +31,22 @@ typedef enum {
     STUDIO_SAVE_NOT_LOADED
 } StudioSaveEvidence;
 
-/*
- * The team managed in this session. An MLB club and a directly managed MLB
- * affiliate are accepted equally; both must also meet the same parent, start
- * and league requirements. Standalone minor-league teams are always denied.
- */
+/* The team managed in this session: a club without a parent, or its affiliate. */
 typedef enum {
     STUDIO_TEAM_UNKNOWN = 0,
-    STUDIO_TEAM_MLB_CLUB,
-    STUDIO_TEAM_MLB_AFFILIATE,
-    STUDIO_TEAM_STANDALONE_MINOR,
+    STUDIO_TEAM_CLUB,
+    STUDIO_TEAM_AFFILIATE,
     STUDIO_TEAM_INVALID
 } StudioTeamEvidence;
 
-/* Top-level parent organization of the managed club or affiliate. */
-typedef enum {
-    STUDIO_PARENT_UNKNOWN = 0,
-    STUDIO_PARENT_CONFIRMED_MLB,
-    STUDIO_PARENT_NOT_MLB
-} StudioParentEvidence;
-
-/* How the save was created. This never changes as the save is played on. */
-typedef enum {
-    STUDIO_START_UNKNOWN = 0,
-    STUDIO_START_MODERN_STANDARD,
-    STUDIO_START_HISTORICAL,
-    STUDIO_START_FANTASY,
-    STUDIO_START_CUSTOM
-} StudioStartEvidence;
-
 /*
- * What the save's top-level league actually is, regardless of its name. For a
- * managed affiliate this is still MLB, not the minor league it plays in.
+ * The league of the managed club, or of the club above a managed affiliate.
+ * UNKNOWN means it could not be read, so the KBO was not ruled out.
  */
 typedef enum {
     STUDIO_LEAGUE_UNKNOWN = 0,
-    STUDIO_LEAGUE_MODERN_MLB,
-    STUDIO_LEAGUE_HISTORICAL_MLB,
-    STUDIO_LEAGUE_FICTIONAL,
-    STUDIO_LEAGUE_STANDALONE_MINOR,
-    STUDIO_LEAGUE_OTHER
+    STUDIO_LEAGUE_SUPPORTED,
+    STUDIO_LEAGUE_KBO
 } StudioLeagueEvidence;
 
 typedef struct {
@@ -78,8 +54,6 @@ typedef struct {
     StudioSessionEvidence session;
     StudioSaveEvidence save;
     StudioTeamEvidence team;
-    StudioParentEvidence parent;
-    StudioStartEvidence start;
     StudioLeagueEvidence league;
 } StudioEligibilityInput;
 
@@ -91,8 +65,6 @@ typedef enum {
     STUDIO_ELIGIBILITY_DENIED_SESSION,
     STUDIO_ELIGIBILITY_DENIED_SAVE,
     STUDIO_ELIGIBILITY_DENIED_TEAM,
-    STUDIO_ELIGIBILITY_DENIED_PARENT,
-    STUDIO_ELIGIBILITY_DENIED_START,
     STUDIO_ELIGIBILITY_DENIED_LEAGUE
 } StudioEligibilityDecision;
 
@@ -108,18 +80,10 @@ studio_eligibility_evaluate(const StudioEligibilityInput *input)
         return STUDIO_ELIGIBILITY_DENIED_SESSION;
     if (input->save != STUDIO_SAVE_LOADED)
         return STUDIO_ELIGIBILITY_DENIED_SAVE;
-    if (input->team != STUDIO_TEAM_MLB_CLUB &&
-        input->team != STUDIO_TEAM_MLB_AFFILIATE)
+    if (input->team != STUDIO_TEAM_CLUB &&
+        input->team != STUDIO_TEAM_AFFILIATE)
         return STUDIO_ELIGIBILITY_DENIED_TEAM;
-    if (input->parent != STUDIO_PARENT_CONFIRMED_MLB)
-        return STUDIO_ELIGIBILITY_DENIED_PARENT;
-    if (input->start != STUDIO_START_MODERN_STANDARD &&
-        input->start != STUDIO_START_HISTORICAL)
-        return STUDIO_ELIGIBILITY_DENIED_START;
-    /* The league must be the one that belongs to the start. */
-    if (input->league != (input->start == STUDIO_START_HISTORICAL
-                              ? STUDIO_LEAGUE_HISTORICAL_MLB
-                              : STUDIO_LEAGUE_MODERN_MLB))
+    if (input->league != STUDIO_LEAGUE_SUPPORTED)
         return STUDIO_ELIGIBILITY_DENIED_LEAGUE;
     return STUDIO_ELIGIBILITY_ALLOWED;
 }

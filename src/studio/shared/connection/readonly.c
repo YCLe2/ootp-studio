@@ -102,7 +102,7 @@ static StudioReadonlyCode read_identity(const StudioReadonlyProvider *provider,
     StudioReadonlyContext context = {0};
     if (!provider->read_context(provider->user, &context))
         return STUDIO_READONLY_PROVIDER_ERROR;
-    bool is_club = context.eligibility.team == STUDIO_TEAM_MLB_CLUB;
+    bool is_club = context.eligibility.team == STUDIO_TEAM_CLUB;
     bool is_org = context.identity.team_id == context.identity.organization_id;
     if (!studio_eligibility_is_allowed(
             studio_eligibility_evaluate(&context.eligibility)) ||
