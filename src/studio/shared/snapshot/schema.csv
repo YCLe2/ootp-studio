@@ -2,10 +2,9 @@
 build_id,게임 빌드,연결 보류
 save_id,로컬 세이브 식별자,캐시 폐기
 game_date,게임 내 조회일,다시 조회
-start_type,검증된 현대 또는 히스토리컬 MLB 시작 유형,세션 차단
-organization_id,최상위 MLB 구단,세션 차단
-managed_team_id,직접 맡은 MLB 구단 또는 산하 마이너 팀,세션 차단
-league_id,MLB 또는 산하 소속,조회 차단
+organization_id,최상위 구단,세션 차단
+managed_team_id,직접 맡은 구단 또는 산하 팀,세션 차단
+league_id,최상위 구단의 리그(KBO 제외),조회 차단
 player_id,선수 고유 번호,선택 해제
 birth_date,동일 번호 재사용 확인,편집 차단
 season,통계 기준 시즌,비교 보류

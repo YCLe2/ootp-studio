@@ -77,9 +77,8 @@ static Mock new_mock(void)
         .context = {
             .eligibility = {
                 STUDIO_BUILD_CONFIRMED, STUDIO_SESSION_OFFLINE_SINGLE_PLAYER,
-                STUDIO_SAVE_LOADED, STUDIO_TEAM_MLB_CLUB,
-                STUDIO_PARENT_CONFIRMED_MLB, STUDIO_START_MODERN_STANDARD,
-                STUDIO_LEAGUE_MODERN_MLB
+                STUDIO_SAVE_LOADED, STUDIO_TEAM_CLUB,
+                STUDIO_LEAGUE_SUPPORTED
             },
             .identity = {UINT64_C(0x8000000100000002), ORG, ORG, 20280229}
         },
@@ -93,7 +92,7 @@ static Mock new_mock(void)
 
 static void set_affiliate(StudioReadonlyContext *context)
 {
-    context->eligibility.team = STUDIO_TEAM_MLB_AFFILIATE;
+    context->eligibility.team = STUDIO_TEAM_AFFILIATE;
     context->identity.team_id = AFFILIATE;
 }
 
@@ -300,7 +299,7 @@ static void test_denied(void)
     mock.context.identity.team_id = AFFILIATE; /* club that is not the org */
     expect_context(mock, STUDIO_READONLY_DENIED);
     mock = base;
-    mock.context.eligibility.team = STUDIO_TEAM_MLB_AFFILIATE; /* is the org */
+    mock.context.eligibility.team = STUDIO_TEAM_AFFILIATE; /* is the org */
     expect_context(mock, STUDIO_READONLY_DENIED);
     mock = base;
     mock.context.identity.generation = 0;
