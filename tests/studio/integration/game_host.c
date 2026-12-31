@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CHECK(condition) \
@@ -101,6 +102,33 @@ static void reload(void)
     watch();
 }
 
+static bool flicker;
+
+/* Takes the place of the system's function, so a test can change a birth date for
+ * exactly as long as it is being copied. */
+kern_return_t mach_vm_read_overwrite(vm_map_read_t task, mach_vm_address_t address,
+                                     mach_vm_size_t size, mach_vm_address_t data,
+                                     mach_vm_size_t *copied)
+{
+    uint8_t *birth = NULL;
+    for (int i = 0; flicker && i < PLAYERS; i++) {
+        const mach_vm_address_t field = (mach_vm_address_t)(uintptr_t)(player[i] + 0x38);
+        if (address <= field && field + 4 <= address + size)
+            birth = player[i] + 0x38;
+    }
+    uint8_t kept[4];
+    if (birth != NULL) {
+        memcpy(kept, birth, sizeof kept);
+        set_date(birth, 2010, kept[3], kept[2]);
+    }
+    vm_size_t read = 0;
+    const kern_return_t result = vm_read_overwrite(task, address, size, data, &read);
+    *copied = read;
+    if (birth != NULL)
+        memcpy(birth, kept, sizeof kept);
+    return result;
+}
+
 static void set_player(int i, int32_t id, int32_t team_id)
 {
     put32(player[i], 0xb4, id);
@@ -180,7 +208,7 @@ static void start(StudioBuildEvidence build)
                            FIRST_GENERATION);
     now = 1;
     interrupt = NULL;
-    host.clock = test_clock;
+    host.watch.clock = test_clock;
     watch();
 }
 
@@ -341,12 +369,12 @@ static void test_build(void)
     for (size_t i = 0; i < 2; i++) {
         reset();
         start(builds[i]);
-        host.slide = unreadable; /* would be an error if it were read */
+        host.watch.slide = unreadable; /* would be an error if it were read */
         expect_status(STUDIO_READONLY_DENIED);
     }
     reset();
     start(STUDIO_BUILD_CONFIRMED);
-    host.slide = unreadable;
+    host.watch.slide = unreadable;
     expect_status(STUDIO_READONLY_PROVIDER_ERROR);
 }
 
@@ -469,7 +497,7 @@ static void test_watch(void)
 
     reset();
     start(STUDIO_BUILD_CONFIRMED);
-    atomic_store(&host.watched_at, 0); /* never watched */
+    atomic_store(&host.watch.at, 0); /* never watched */
     CHECK(ask_unwatched((StudioReadonlyRequest){.command = STUDIO_READONLY_STATUS})
               .code == STUDIO_READONLY_PROVIDER_ERROR);
 
@@ -607,6 +635,90 @@ static void test_names(void)
     }
 }
 
+static uint64_t real_clock(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+static atomic_bool stop_watching;
+
+static void *keep_watching(void *user)
+{
+    (void)user;
+    while (!atomic_load(&stop_watching)) {
+        studio_game_host_watch(&host);
+        usleep(1000);
+    }
+    return NULL;
+}
+
+static void start_watching(pthread_t *thread)
+{
+    atomic_store(&stop_watching, false);
+    CHECK(pthread_create(thread, NULL, keep_watching, NULL) == 0);
+}
+
+static void stop_watching_now(pthread_t thread)
+{
+    atomic_store(&stop_watching, true);
+    CHECK(pthread_join(thread, NULL) == 0);
+}
+
+/* An accepted status. A busy Mac may pause the watch, which only costs a retry. */
+static StudioReadonlyIdentity wait_for_status(void)
+{
+    for (int i = 0; i < 2000; i++) {
+        const StudioReadonlyReply reply =
+            ask_unwatched((StudioReadonlyRequest){.command = STUDIO_READONLY_STATUS});
+        if (reply.code == STUDIO_READONLY_OK)
+            return reply.identity;
+        usleep(1000);
+    }
+    CHECK(!"no status");
+    return (StudioReadonlyIdentity){0};
+}
+
+static StudioReadonlyCode ask_roster(StudioReadonlyIdentity identity)
+{
+    return ask_unwatched((StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256})
+        .code;
+}
+
+/* The product's two threads at once, with the real clock. Run it with TSan too: every
+ * request rewrites the host's tables while the watch looks at the host. */
+static void test_watch_thread(void)
+{
+    pthread_t thread;
+    int accepted = 0;
+    fresh();
+    host.watch.clock = real_clock;
+    atomic_store(&host.watch.at, 0);
+    start_watching(&thread);
+    for (int round = 0; round < 60; round++) {
+        const StudioReadonlyIdentity identity = wait_for_status();
+        for (int i = 0; i < 5; i++)
+            accepted += ask_roster(identity) == STUDIO_READONLY_OK;
+        const uint64_t breaks = atomic_load(&host.watch.breaks);
+        set_load_result(1); /* the same save again, at the same addresses */
+        while (atomic_load(&host.watch.breaks) == breaks)
+            usleep(100);
+        CHECK(ask_roster(identity) != STUDIO_READONLY_OK);
+        set_load_result(2);
+        CHECK(ask_roster(identity) != STUDIO_READONLY_OK);
+        CHECK(wait_for_status().generation > identity.generation);
+        CHECK(ask_roster(identity) == STUDIO_READONLY_STALE ||
+              ask_roster(identity) == STUDIO_READONLY_PROVIDER_ERROR);
+    }
+    CHECK(accepted > 0);
+
+    /* The watch stops, and later comes back. */
+    const StudioReadonlyIdentity identity = wait_for_status();
+    stop_watching_now(thread);
+    usleep((STUDIO_GAME_WATCH_LIMIT_MS + 50) * 1000);
+    CHECK(ask_roster(identity) == STUDIO_READONLY_PROVIDER_ERROR);
+    start_watching(&thread);
+    CHECK(wait_for_status().generation > identity.generation);
+    CHECK(ask_roster(identity) != STUDIO_READONLY_OK);
+    stop_watching_now(thread);
+}
+
 static atomic_bool stop_changes;
 
 /* Moves the birth date of the first and then of the last player on by one day, so
@@ -660,6 +772,33 @@ static void test_other_thread(void)
 }
 
 /* The host must leave everything it reads as it was. */
+/* The known limit of reading twice, within one save (ABA). A birth date moves on only
+ * while its player is copied and is put back at once, so the two new dates were never
+ * there together. Both reads agree, and the mixture is returned as if it were real. */
+static void test_known_aba(void)
+{
+    fresh();
+    const StudioReadonlyIdentity identity = status().identity;
+    flicker = true;
+    const StudioReadonlyReply reply = roster(identity);
+    flicker = false;
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+    CHECK(reply.players[0].birth_date == 20100220);
+    CHECK(reply.players[1].birth_date == 20100226);
+    CHECK(roster(identity).players[0].birth_date == 20000220);
+}
+
+/* The other known limit: a day that is only half done, but holds still. */
+static void test_known_half_day(void)
+{
+    fresh();
+    set_date(player[0] + 0x38, 2010, 2, 20); /* the last player is still to come */
+    const StudioReadonlyReply reply = roster(status().identity);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+    CHECK(reply.players[0].birth_date == 20100220);
+    CHECK(reply.players[1].birth_date == 20000226);
+}
+
 static void test_unchanged(void)
 {
     static uint8_t before[sizeof database + sizeof world + sizeof manager +
@@ -690,6 +829,9 @@ int main(void)
     test_bad_memory();
     test_names();
     test_other_thread();
+    test_known_aba();
+    test_known_half_day();
+    test_watch_thread();
     test_unchanged();
     studio_game_host_stop(&host);
     puts("studio game host: ok");

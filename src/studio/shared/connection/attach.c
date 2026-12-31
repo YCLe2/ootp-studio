@@ -46,6 +46,7 @@ static StudioBuildEvidence find_build(void)
 static void *watch(void *user)
 {
     (void)user;
+    pthread_setname_np("ootp-studio-watch");
     for (;;) {
         studio_game_host_watch(&host);
         usleep(STUDIO_GAME_WATCH_INTERVAL_MS * 1000);

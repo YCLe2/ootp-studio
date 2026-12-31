@@ -91,9 +91,10 @@ static bool read_header(const StudioGameHost *host, Header *out)
 {
     uint8_t date[4];
     memset(out, 0, sizeof *out); /* Padding too: headers are compared. */
-    if (!copy(host->slide + STUDIO_GAME_PT_ACTIVE_ADDRESS, &out->pt_active, 1) ||
-        !copy(host->slide + STUDIO_GAME_LOAD_RESULT_ADDRESS, &out->load_result, 4) ||
-        !copy(host->slide + STUDIO_GAME_DATABASE_ADDRESS, &out->database, 8))
+    if (!copy(host->watch.slide + STUDIO_GAME_PT_ACTIVE_ADDRESS, &out->pt_active, 1) ||
+        !copy(host->watch.slide + STUDIO_GAME_LOAD_RESULT_ADDRESS, &out->load_result,
+              4) ||
+        !copy(host->watch.slide + STUDIO_GAME_DATABASE_ADDRESS, &out->database, 8))
         return false;
     if (out->database == 0)
         return true;
@@ -138,29 +139,35 @@ static bool in_time(uint64_t from, uint64_t to)
             to - from <= STUDIO_GAME_WATCH_LIMIT_MS * UINT64_C(1000000));
 }
 
-void studio_game_host_watch(StudioGameHost *host)
+/* Takes only the shared part, so it cannot touch what a request rewrites. */
+static void look(StudioGameWatch *watch)
 {
     uint64_t database = 0;
     int32_t result = 0;
-    if (host->snapshot.build != STUDIO_BUILD_CONFIRMED)
+    if (watch->build != STUDIO_BUILD_CONFIRMED)
         return;
-    const uint64_t now = host->clock();
+    const uint64_t now = watch->clock();
     const bool open =
-        copy(host->slide + STUDIO_GAME_LOAD_RESULT_ADDRESS, &result, 4) &&
-        copy(host->slide + STUDIO_GAME_DATABASE_ADDRESS, &database, 8) &&
+        copy(watch->slide + STUDIO_GAME_LOAD_RESULT_ADDRESS, &result, 4) &&
+        copy(watch->slide + STUDIO_GAME_DATABASE_ADDRESS, &database, 8) &&
         database != 0 && is_loaded(result);
-    if (!open || database != host->watched_database ||
-        !in_time(atomic_load(&host->watched_at), now))
-        atomic_fetch_add(&host->breaks, 1);
-    host->watched_database = open ? database : 0;
-    atomic_store(&host->watched_at, now); /* after breaks: see same_session */
+    if (!open || database != watch->database ||
+        !in_time(atomic_load(&watch->at), now))
+        atomic_fetch_add(&watch->breaks, 1);
+    watch->database = open ? database : 0;
+    atomic_store(&watch->at, now); /* after breaks: see same_session */
+}
+
+void studio_game_host_watch(StudioGameHost *host)
+{
+    look(&host->watch);
 }
 
 /* True if the save was watched without a break since breaks had this value. */
 static bool same_session(const StudioGameHost *host, uint64_t session)
 {
-    return in_time(atomic_load(&host->watched_at), host->clock()) &&
-           atomic_load(&host->breaks) == session;
+    return in_time(atomic_load(&host->watch.at), host->watch.clock()) &&
+           atomic_load(&host->watch.breaks) == session;
 }
 
 static StudioSessionEvidence find_session(const Header *header)
@@ -375,7 +382,7 @@ static void drop_tables(StudioGameHost *host)
     host->player_names = NULL;
     host->database = 0;
     host->header = 0;
-    host->snapshot = (StudioTeamSnapshot){.build = host->snapshot.build};
+    host->snapshot = (StudioTeamSnapshot){.build = host->watch.build};
 }
 
 /* A new fingerprint starts a new generation; zero stands for no save. */
@@ -444,7 +451,7 @@ static bool read_snapshot(StudioGameHost *host)
     drop_tables(host);
     if (snapshot->build != STUDIO_BUILD_CONFIRMED)
         return true;
-    const uint64_t session = atomic_load(&host->breaks);
+    const uint64_t session = atomic_load(&host->watch.breaks);
     if (!read_header(host, &header))
         return false;
     snapshot->session = find_session(&header);
@@ -674,9 +681,8 @@ void studio_game_host_start(StudioGameHost *host, StudioBuildEvidence build,
                             uint64_t slide, uint64_t first_generation)
 {
     *host = (StudioGameHost){
-        .slide = slide,
+        .watch = {.slide = slide, .build = build, .clock = read_clock},
         .generation = first_generation,
-        .clock = read_clock,
         .snapshot = {.build = build}
     };
 }

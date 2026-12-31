@@ -9,7 +9,7 @@ case "${1:-}" in
 esac
 (
     studio_tmp=$(mktemp -d)
-    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/team_view"; rmdir "$studio_tmp"' EXIT
+    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view"; rmdir "$studio_tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
     "$studio_tmp/eligibility"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c tests/studio/integration/readonly.c -o "$studio_tmp/readonly"
@@ -18,6 +18,8 @@ esac
     "$studio_tmp/team_context"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c src/studio/shared/connection/game_host.c tests/studio/integration/game_host.c -o "$studio_tmp/game_host"
     "$studio_tmp/game_host"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=thread -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c src/studio/shared/connection/game_host.c tests/studio/integration/game_host.c -o "$studio_tmp/game_host_threads"
+    TSAN_OPTIONS=halt_on_error=1 "$studio_tmp/game_host_threads"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/snapshot/team_view.c tests/studio/integration/team_view.c -framework CoreFoundation -o "$studio_tmp/team_view"
     "$studio_tmp/team_view"
 )

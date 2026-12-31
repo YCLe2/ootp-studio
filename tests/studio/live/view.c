@@ -53,6 +53,7 @@ int main(int argc, char **argv)
         if (i < STUDIO_TEAM_VIEW_MAX_SELECTED)
             studio_team_view_select(&view, view.roster.players[found[i]].player_id);
     }
+    printf("%zu selected\n", view.selected_count);
     fflush(stdout);
     const time_t start = time(NULL), end = start + atoi(argv[2]);
     StudioTeamViewChange last = STUDIO_TEAM_VIEW_SAME;

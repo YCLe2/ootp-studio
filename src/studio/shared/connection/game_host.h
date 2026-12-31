@@ -42,18 +42,28 @@ typedef struct {
     char text[2][STUDIO_READONLY_NAME_SIZE];
 } StudioGamePlayerNames;
 
-/* Caller-owned storage; treat as private. */
+/*
+ * All that the watching thread and the thread that serves requests share. The first
+ * three never change after start, the next is for the watching thread alone, and the
+ * rest are atomic. Requests only read it, and never assign it as a whole.
+ */
 typedef struct {
     uint64_t slide;
+    StudioBuildEvidence build;
+    uint64_t (*clock)(void); /* Nanoseconds; replaced only by tests. */
+    uint64_t database;   /* Seen by the last watch. */
+    _Atomic uint64_t at; /* Time of the last watch, or zero. */
+    _Atomic uint64_t breaks; /* Grows whenever the save may have changed. */
+} StudioGameWatch;
+
+/* Caller-owned storage; treat as private. The rest is for the serving thread. */
+typedef struct {
+    StudioGameWatch watch;
     uint64_t generation;
     uint64_t fingerprint;
     uint64_t database;
     uint64_t header; /* Hash of what the last context was read from. */
-    uint64_t session; /* Value of breaks at that time. */
-    uint64_t (*clock)(void); /* Nanoseconds; replaced only by tests. */
-    uint64_t watched_database;   /* Watching thread only. */
-    _Atomic uint64_t watched_at; /* Time of the last watch, or zero. */
-    _Atomic uint64_t breaks; /* Grows whenever the save may have changed. */
+    uint64_t session; /* Value of watch.breaks at that time. */
     StudioTeamSnapshot snapshot;
     StudioTeamRow *teams;
     StudioLeagueRow *leagues;
