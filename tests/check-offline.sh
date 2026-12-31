@@ -9,9 +9,11 @@ case "${1:-}" in
 esac
 (
     studio_tmp=$(mktemp -d)
-    trap 'rm -f "$studio_tmp/eligibility"; rmdir "$studio_tmp"' EXIT
+    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly"; rmdir "$studio_tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
     "$studio_tmp/eligibility"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c tests/studio/integration/readonly.c -o "$studio_tmp/readonly"
+    "$studio_tmp/readonly"
 )
 tests/run-regressions.sh
 python3 tests/live/check-events.py
