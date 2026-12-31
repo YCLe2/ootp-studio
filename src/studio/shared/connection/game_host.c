@@ -1,0 +1,471 @@
+#include "studio/shared/connection/game_host.h"
+
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Field positions in 27.6.90. The names in quotes are the columns the game's own
+ * database export writes from the same positions. */
+enum {
+    DB_PLAYERS = 0x28,      /* DATABASE::get_player */
+    DB_PLAYER_COUNT = 0x34,
+    DB_TEAMS = 0x88,        /* DATABASE::clear_teams */
+    DB_TEAM_COUNT = 0x94,
+    DB_WORLD = 0x2e8,
+    DB_MANAGER = 0x2f0,     /* DATABASE::set_current_manager */
+    DB_SAVE_NAME = 0x3010,  /* DATABASE::save_database */
+    DB_MODE = 0x3148,       /* DATABASE::check_teams sets 4 when online */
+
+    WORLD_DATE = 0x228,     /* CALENDAR_DATE: year:s16 day:u8 month:u8 */
+    WORLD_LEAGUES = 0x260,  /* WORLD::get_league */
+    WORLD_LEAGUE_COUNT = 0x26c,
+    WORLD_ONLINE = 0x414,   /* DATABASE::check_teams */
+
+    LEAGUE_DELETED = 0x39,
+    LEAGUE_NAME = 0x48,           /* "name" */
+    LEAGUE_ABBREVIATION = 0x60,   /* "abbr" */
+    LEAGUE_ORIGINAL_NAME = 0xf0,  /* LEAGUE::is_default_league */
+    LEAGUE_ID = 0x4e80,           /* "league_id" */
+
+    TEAM_LEAGUE = 0x120,    /* "league_id" */
+    TEAM_PARENT = 0x130,    /* "parent_team_id" */
+    TEAM_DELETED = 0xc88,   /* DATABASE::purge_deleted_data */
+    TEAM_ID = 0x44b8,       /* "team_id" */
+
+    MANAGER_TEAM = 0x58,    /* "team_id" */
+
+    PLAYER_BIRTH = 0x38,    /* "date_of_birth" */
+    PLAYER_RETIRED = 0x40,  /* "retired" */
+    PLAYER_FREE_AGENT = 0x41, /* "free_agent" */
+    PLAYER_TEAM = 0x58,     /* "team_id" */
+    PLAYER_ID = 0xb4,       /* "player_id" */
+    PLAYER_DELETED = 0xb8,  /* DB_DUMP_ENGINE::dump */
+
+    MODE_NORMAL = 1,
+    MODE_CHALLENGE = 2,
+    MODE_ONLINE = 4,
+    MODE_DRIVE = 5
+};
+
+/* What must stay the same while the tables are copied. */
+typedef struct {
+    uint64_t database, world, manager, save_name;
+    uint64_t teams, leagues;
+    int32_t team_count, league_count, managed_team_id, mode;
+    uint32_t date;
+    uint8_t online, pt_active, has_save_name;
+} Header;
+
+static bool copy(uint64_t address, void *out, size_t size)
+{
+    mach_vm_size_t copied = 0;
+    if (address == 0)
+        return false;
+    return mach_vm_read_overwrite(mach_task_self(), address, size,
+                                  (mach_vm_address_t)(uintptr_t)out,
+                                  &copied) == KERN_SUCCESS &&
+           copied == size;
+}
+
+static uint32_t read_date(const uint8_t *p)
+{
+    int16_t year;
+    memcpy(&year, p, sizeof year);
+    return year <= 0 ? 0
+                     : (uint32_t)year * 10000u + p[3] * 100u + p[2];
+}
+
+/* False if memory is unreadable. A closed save is a zeroed header. */
+static bool read_header(const StudioGameHost *host, Header *out)
+{
+    uint8_t date[4];
+    memset(out, 0, sizeof *out); /* Padding too: headers are compared. */
+    if (!copy(host->slide + STUDIO_GAME_PT_ACTIVE_ADDRESS, &out->pt_active, 1) ||
+        !copy(host->slide + STUDIO_GAME_DATABASE_ADDRESS, &out->database, 8))
+        return false;
+    if (out->database == 0)
+        return true;
+    if (!copy(out->database + DB_WORLD, &out->world, 8) ||
+        !copy(out->database + DB_MANAGER, &out->manager, 8) ||
+        !copy(out->database + DB_SAVE_NAME, &out->save_name, 8) ||
+        !copy(out->database + DB_MODE, &out->mode, 4) ||
+        !copy(out->database + DB_TEAMS, &out->teams, 8) ||
+        !copy(out->database + DB_TEAM_COUNT, &out->team_count, 4))
+        return false;
+    if (out->save_name != 0 && !copy(out->save_name, &out->has_save_name, 1))
+        return false;
+    if (out->manager != 0 &&
+        !copy(out->manager + MANAGER_TEAM, &out->managed_team_id, 4))
+        return false;
+    if (out->world != 0) {
+        if (!copy(out->world + WORLD_ONLINE, &out->online, 1) ||
+            !copy(out->world + WORLD_DATE, date, sizeof date) ||
+            !copy(out->world + WORLD_LEAGUES, &out->leagues, 8) ||
+            !copy(out->world + WORLD_LEAGUE_COUNT, &out->league_count, 4))
+            return false;
+        out->date = read_date(date);
+    }
+    return true;
+}
+
+static StudioSessionEvidence find_session(const Header *header)
+{
+    if (header->pt_active || header->online || header->mode == MODE_ONLINE)
+        return STUDIO_SESSION_ONLINE;
+    if (header->mode == MODE_NORMAL || header->mode == MODE_CHALLENGE ||
+        header->mode == MODE_DRIVE)
+        return STUDIO_SESSION_OFFLINE_SINGLE_PLAYER;
+    return STUDIO_SESSION_UNKNOWN;
+}
+
+/* Copies a table of object pointers. The caller frees it; NULL on failure. */
+static uint64_t *read_pointers(uint64_t address, int32_t count, int32_t max)
+{
+    if (count <= 0 || count > max)
+        return NULL;
+    const size_t size = (size_t)count * sizeof(uint64_t);
+    uint64_t *pointers = malloc(size);
+    if (pointers != NULL && !copy(address, pointers, size)) {
+        free(pointers);
+        return NULL;
+    }
+    return pointers;
+}
+
+static uint64_t hash(uint64_t seed, const void *data, size_t size)
+{
+    const uint8_t *p = data;
+    for (size_t i = 0; i < size; i++)
+        seed = (seed ^ p[i]) * UINT64_C(0x100000001b3);
+    return seed;
+}
+
+static void put_code_point(char *out, size_t *length, uint32_t c)
+{
+    uint8_t bytes[4];
+    size_t n = 0;
+    if (c == 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
+        c = 0xfffd;
+    if (c < 0x80) {
+        bytes[n++] = (uint8_t)c;
+    } else if (c < 0x800) {
+        bytes[n++] = (uint8_t)(0xc0 | c >> 6);
+    } else if (c < 0x10000) {
+        bytes[n++] = (uint8_t)(0xe0 | c >> 12);
+        bytes[n++] = (uint8_t)(0x80 | (c >> 6 & 0x3f));
+    } else {
+        bytes[n++] = (uint8_t)(0xf0 | c >> 18);
+        bytes[n++] = (uint8_t)(0x80 | (c >> 12 & 0x3f));
+        bytes[n++] = (uint8_t)(0x80 | (c >> 6 & 0x3f));
+    }
+    if (c >= 0x80)
+        bytes[n++] = (uint8_t)(0x80 | (c & 0x3f));
+    if (*length + n >= STUDIO_GAME_NAME_SIZE)
+        return;
+    memcpy(out + *length, bytes, n);
+    *length += n;
+}
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+/* Game text is Latin-1 with runs of hex code points: "\1,c0c8,ac8c\1". */
+static void decode(const char *raw, char out[STUDIO_GAME_NAME_SIZE])
+{
+    size_t length = 0;
+    bool in_run = false;
+    for (const char *p = raw; *p != '\0'; p++) {
+        if (*p == '\1') {
+            in_run = !in_run;
+        } else if (!in_run) {
+            put_code_point(out, &length, (uint8_t)*p);
+        } else if (hex_digit(*p) >= 0) {
+            uint32_t c = 0;
+            for (; hex_digit(*p) >= 0; p++)
+                if (c <= 0x10ffff)
+                    c = c << 4 | (uint32_t)hex_digit(*p);
+            put_code_point(out, &length, c);
+            p--;
+        }
+    }
+    out[length] = '\0';
+}
+
+/* Reads the string a pointer field refers to. A null pointer is an empty string;
+ * false if it is unreadable or does not end within the limit. */
+static bool read_name(uint64_t field, char out[STUDIO_GAME_NAME_SIZE])
+{
+    enum { CHUNK = 16, RAW_SIZE = 1024 };
+    char raw[RAW_SIZE];
+    uint64_t address;
+    size_t size = 0;
+
+    out[0] = '\0';
+    if (!copy(field, &address, sizeof address))
+        return false;
+    if (address == 0)
+        return true;
+    /* Aligned chunks never touch a page the string does not reach. */
+    while (size + CHUNK <= RAW_SIZE) {
+        const size_t n = CHUNK - (size_t)((address + size) % CHUNK);
+        if (!copy(address + size, raw + size, n))
+            return false;
+        if (memchr(raw + size, '\0', n) != NULL) {
+            decode(raw, out);
+            return true;
+        }
+        size += n;
+    }
+    return false;
+}
+
+static bool read_teams(StudioGameHost *host, const uint64_t *pointers,
+                       int32_t count)
+{
+    StudioTeamRow *rows = calloc((size_t)count, sizeof *rows);
+    size_t used = 0;
+    if (rows == NULL)
+        return false;
+    host->teams = rows;
+    for (int32_t i = 0; i < count; i++) {
+        const uint64_t team = pointers[i];
+        uint8_t deleted;
+        if (team == 0)
+            continue;
+        if (!copy(team + TEAM_DELETED, &deleted, 1) ||
+            !copy(team + TEAM_ID, &rows[used].team_id, 4) ||
+            !copy(team + TEAM_PARENT, &rows[used].parent_id, 4) ||
+            !copy(team + TEAM_LEAGUE, &rows[used].league_id, 4))
+            return false;
+        used += deleted == 0;
+    }
+    host->snapshot.teams = rows;
+    host->snapshot.team_count = used;
+    return true;
+}
+
+static bool read_leagues(StudioGameHost *host, const uint64_t *pointers,
+                         int32_t count)
+{
+    size_t used = 0;
+    host->leagues = calloc((size_t)count, sizeof *host->leagues);
+    host->names = calloc((size_t)count, sizeof *host->names);
+    if (host->leagues == NULL || host->names == NULL)
+        return false;
+    for (int32_t i = 0; i < count; i++) {
+        static const uint32_t fields[] = {LEAGUE_ORIGINAL_NAME, LEAGUE_NAME,
+                                          LEAGUE_ABBREVIATION};
+        const uint64_t league = pointers[i];
+        StudioLeagueRow *row = &host->leagues[used];
+        char(*text)[STUDIO_GAME_NAME_SIZE] = host->names[used].text;
+        uint8_t deleted;
+        if (league == 0)
+            continue;
+        if (!copy(league + LEAGUE_DELETED, &deleted, 1) ||
+            !copy(league + LEAGUE_ID, &row->league_id, 4))
+            return false;
+        if (deleted)
+            continue;
+        for (int k = 0; k < 3; k++)
+            if (!read_name(league + fields[k], text[k]))
+                return false;
+        row->original_name = text[0];
+        row->name = text[1];
+        row->abbreviation = text[2];
+        used++;
+    }
+    host->snapshot.leagues = host->leagues;
+    host->snapshot.league_count = used;
+    return true;
+}
+
+static void drop_tables(StudioGameHost *host)
+{
+    free(host->teams);
+    free(host->leagues);
+    free(host->names);
+    free(host->players);
+    host->teams = NULL;
+    host->leagues = NULL;
+    host->names = NULL;
+    host->players = NULL;
+    host->database = 0;
+    host->snapshot = (StudioTeamSnapshot){.build = host->snapshot.build};
+}
+
+/* A new fingerprint starts a new generation; zero stands for no save. */
+static void set_fingerprint(StudioGameHost *host, uint64_t fingerprint)
+{
+    if (fingerprint != host->fingerprint && ++host->generation == 0)
+        host->generation = 1;
+    host->fingerprint = fingerprint;
+}
+
+/* Copies teams and leagues. False if anything was unreadable or moved. */
+static bool read_world(StudioGameHost *host, const Header *header)
+{
+    Header after;
+    uint64_t *teams =
+        read_pointers(header->teams, header->team_count, STUDIO_TEAM_MAX_TEAMS);
+    uint64_t *leagues = read_pointers(header->leagues, header->league_count,
+                                      STUDIO_TEAM_MAX_LEAGUES);
+    bool ok = teams != NULL && leagues != NULL &&
+              read_teams(host, teams, header->team_count) &&
+              read_leagues(host, leagues, header->league_count) &&
+              read_header(host, &after) &&
+              memcmp(header, &after, sizeof after) == 0;
+    if (ok) {
+        uint64_t value = UINT64_C(0xcbf29ce484222325);
+        value = hash(value, &header->database, 8);
+        value = hash(value, &header->world, 8);
+        value = hash(value, &header->manager, 8);
+        value = hash(value, teams, (size_t)header->team_count * 8);
+        value = hash(value, leagues, (size_t)header->league_count * 8);
+        set_fingerprint(host, value == 0 ? 1 : value);
+    }
+    free(teams);
+    free(leagues);
+    return ok;
+}
+
+static bool read_snapshot(StudioGameHost *host)
+{
+    Header header;
+    StudioTeamSnapshot *snapshot = &host->snapshot;
+
+    drop_tables(host);
+    if (snapshot->build != STUDIO_BUILD_CONFIRMED)
+        return true;
+    if (!read_header(host, &header))
+        return false;
+    snapshot->session = find_session(&header);
+    if (header.database == 0 || header.world == 0 || header.manager == 0 ||
+        !header.has_save_name) {
+        snapshot->save = STUDIO_SAVE_NOT_LOADED;
+        return true;
+    }
+    snapshot->save = STUDIO_SAVE_LOADED;
+    /* Online and PT saves are denied without reading their tables. */
+    if (snapshot->session != STUDIO_SESSION_OFFLINE_SINGLE_PLAYER)
+        return true;
+    if (!read_world(host, &header))
+        return false;
+    host->database = header.database;
+    snapshot->generation = host->generation;
+    snapshot->managed_team_id = header.managed_team_id;
+    snapshot->date = header.date;
+    return true;
+}
+
+/* Anything but a readable offline save ends the generation. */
+static bool refresh(StudioGameHost *host)
+{
+    const bool ok = read_snapshot(host);
+    if (host->database == 0)
+        set_fingerprint(host, 0);
+    if (!ok)
+        drop_tables(host);
+    return ok;
+}
+
+static bool read_players(StudioGameHost *host)
+{
+    enum { SIZE = PLAYER_DELETED + 1 - PLAYER_BIRTH };
+    uint64_t table;
+    int32_t count;
+    size_t used = 0;
+
+    if (host->database == 0 ||
+        !copy(host->database + DB_PLAYERS, &table, 8) ||
+        !copy(host->database + DB_PLAYER_COUNT, &count, 4))
+        return false;
+    uint64_t *pointers = read_pointers(table, count, STUDIO_TEAM_MAX_PLAYERS);
+    if (pointers == NULL)
+        return false;
+    StudioReadonlyPlayer *rows = calloc((size_t)count, sizeof *rows);
+    bool ok = rows != NULL;
+    for (int32_t i = 0; ok && i < count; i++) {
+        uint8_t raw[SIZE];
+        if (pointers[i] == 0)
+            continue;
+        if (!copy(pointers[i] + PLAYER_BIRTH, raw, sizeof raw)) {
+            ok = false;
+            break;
+        }
+        if (raw[PLAYER_RETIRED - PLAYER_BIRTH])
+            continue;
+        StudioReadonlyPlayer *row = &rows[used++];
+        memcpy(&row->player_id, raw + (PLAYER_ID - PLAYER_BIRTH), 4);
+        memcpy(&row->team_id, raw + (PLAYER_TEAM - PLAYER_BIRTH), 4);
+        row->birth_date = read_date(raw);
+        row->free_agent = raw[PLAYER_FREE_AGENT - PLAYER_BIRTH] != 0;
+        row->deleted = raw[PLAYER_DELETED - PLAYER_BIRTH] != 0;
+    }
+    free(pointers);
+    if (!ok) {
+        free(rows);
+        return false;
+    }
+    host->players = rows;
+    host->snapshot.players = rows;
+    host->snapshot.player_count = used;
+    return true;
+}
+
+static bool read_context(void *user, StudioReadonlyContext *out)
+{
+    StudioGameHost *host = user;
+    if (out == NULL)
+        return false;
+    *out = (StudioReadonlyContext){0};
+    if (host == NULL || !refresh(host))
+        return false;
+    const StudioReadonlyProvider rows =
+        studio_team_context_provider(&host->snapshot);
+    return rows.read_context(rows.user, out);
+}
+
+static StudioReadonlyNext next_player(void *user, uint32_t index,
+                                      StudioReadonlyPlayer *out)
+{
+    StudioGameHost *host = user;
+    if (out == NULL)
+        return STUDIO_READONLY_NEXT_ERROR;
+    *out = (StudioReadonlyPlayer){0};
+    if (host == NULL ||
+        (index == 0 && host->players == NULL && !read_players(host)))
+        return STUDIO_READONLY_NEXT_ERROR;
+    const StudioReadonlyProvider rows =
+        studio_team_context_provider(&host->snapshot);
+    return rows.next_player(rows.user, index, out);
+}
+
+void studio_game_host_start(StudioGameHost *host, StudioBuildEvidence build,
+                            uint64_t slide, uint64_t first_generation)
+{
+    *host = (StudioGameHost){
+        .slide = slide,
+        .generation = first_generation,
+        .snapshot = {.build = build}
+    };
+}
+
+void studio_game_host_stop(StudioGameHost *host)
+{
+    drop_tables(host);
+    *host = (StudioGameHost){0};
+}
+
+StudioReadonlyProvider studio_game_host_provider(StudioGameHost *host)
+{
+    return (StudioReadonlyProvider){host, read_context, next_player};
+}

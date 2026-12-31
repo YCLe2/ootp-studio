@@ -72,7 +72,8 @@ static StudioLeagueEvidence find_league(const StudioTeamSnapshot *snapshot,
     }
     if (found == NULL)
         return STUDIO_LEAGUE_UNKNOWN;
-    if (is_kbo_name(found->name) || is_kbo_name(found->abbreviation))
+    if (is_kbo_name(found->name) || is_kbo_name(found->abbreviation) ||
+        is_kbo_name(found->original_name))
         return STUDIO_LEAGUE_KBO;
     if (found->name == NULL || found->name[strspn(found->name, " \t")] == '\0')
         return STUDIO_LEAGUE_UNKNOWN;

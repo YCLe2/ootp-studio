@@ -45,10 +45,10 @@ enum { MLB_LEAGUE_ROW, INDEPENDENT_LEAGUE_ROW, KBO_LEAGUE_ROW,
        FUTURES_LEAGUE_ROW, LEAGUE_COUNT };
 
 static const StudioLeagueRow world_leagues[LEAGUE_COUNT] = {
-    [MLB_LEAGUE_ROW] = {MLB, "Major League Baseball", "MLB"},
-    [INDEPENDENT_LEAGUE_ROW] = {INDEPENDENT_LEAGUE, "Atlantic League", "ATL"},
-    [KBO_LEAGUE_ROW] = {KBO, "Korean Baseball Organization", "KBO"},
-    [FUTURES_LEAGUE_ROW] = {FUTURES_LEAGUE, "KBO Futures League", "FUT"}
+    [MLB_LEAGUE_ROW] = {MLB, "Major League Baseball", "MLB", NULL},
+    [INDEPENDENT_LEAGUE_ROW] = {INDEPENDENT_LEAGUE, "Atlantic League", "ATL", NULL},
+    [KBO_LEAGUE_ROW] = {KBO, "Korean Baseball Organization", "KBO", NULL},
+    [FUTURES_LEAGUE_ROW] = {FUTURES_LEAGUE, "KBO Futures League", "FUT", NULL}
 };
 
 /* One active player per team, with ID team * 10 + 1, plus rows to exclude. */
@@ -237,6 +237,9 @@ static void test_kbo(void)
         expect_team_denied(&fixture, AAA);
         reset(&fixture);
         fixture.leagues[MLB_LEAGUE_ROW].abbreviation = kbo[i];
+        expect_team_denied(&fixture, CLUB);
+        reset(&fixture);
+        fixture.leagues[MLB_LEAGUE_ROW].original_name = kbo[i]; /* renamed */
         expect_team_denied(&fixture, CLUB);
     }
     for (size_t i = 0; i < sizeof other / sizeof other[0]; i++) {

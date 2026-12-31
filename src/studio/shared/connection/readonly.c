@@ -290,14 +290,27 @@ static bool disable_sigpipe(int fd)
     return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) == 0;
 }
 
+static size_t handle_here(void *user, const uint8_t *request, size_t size,
+                          uint8_t response[STUDIO_READONLY_MAX_RESPONSE])
+{
+    return studio_readonly_handle(user, request, size, response);
+}
+
 bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd)
+{
+    /* The handler only reads; the cast fits its untyped pointer. */
+    return studio_readonly_serve_with(handle_here, (void *)engine, fd);
+}
+
+bool studio_readonly_serve_with(StudioReadonlyHandler handler, void *user, int fd)
 {
     uint8_t request[STUDIO_READONLY_MAX_REQUEST];
     uint8_t response[STUDIO_READONLY_MAX_RESPONSE];
     size_t size = MAGIC_SIZE;
     uint32_t length = 0;
     /* Check the magic first so a short legacy message cannot stall us. */
-    if (!disable_sigpipe(fd) || !read_all(fd, request, MAGIC_SIZE))
+    if (handler == NULL || !disable_sigpipe(fd) ||
+        !read_all(fd, request, MAGIC_SIZE))
         return false;
     if (memcmp(request, request_magic, MAGIC_SIZE) == 0) {
         if (!read_all(fd, request + size, REQUEST_HEADER - MAGIC_SIZE))
@@ -309,7 +322,7 @@ bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd)
             size += length;
         }
     }
-    size = studio_readonly_handle(engine, request, size, response);
+    size = handler(user, request, size, response);
     return size > 0 && write_all(fd, response, size);
 }
 

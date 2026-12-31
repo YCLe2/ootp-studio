@@ -9,14 +9,17 @@ case "${1:-}" in
 esac
 (
     studio_tmp=$(mktemp -d)
-    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context"; rmdir "$studio_tmp"' EXIT
+    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host"; rmdir "$studio_tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
     "$studio_tmp/eligibility"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c tests/studio/integration/readonly.c -o "$studio_tmp/readonly"
     "$studio_tmp/readonly"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c tests/studio/integration/team_context.c -o "$studio_tmp/team_context"
     "$studio_tmp/team_context"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c src/studio/shared/connection/game_host.c tests/studio/integration/game_host.c -o "$studio_tmp/game_host"
+    "$studio_tmp/game_host"
 )
+tests/studio/integration/attach.sh
 tests/run-regressions.sh
 python3 tests/live/check-events.py
 python3 tests/check-season.py tests/fixtures/qa/mlb-2032-2033.txt
