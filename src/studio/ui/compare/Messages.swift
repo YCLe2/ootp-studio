@@ -59,11 +59,24 @@ enum Messages {
         switch change {
         case .save: return "세이브를 다시 불러왔거나 다른 세이브로 바뀌어 이전 선택과 결과를 지웠습니다."
         case .team: return "담당 구단이 바뀌어 이전 선택과 결과를 지웠습니다."
-        case .date: return "게임 날짜가 바뀌어 이전 선택과 결과를 지웠습니다."
-        case .players: return "선택한 선수가 담당 구단을 떠나 선택에서 뺐습니다."
+        case .date: return "게임 날짜가 바뀌어 이전 결과를 버리고 선수를 새 명단에서 다시 확인했습니다."
+        case .players: return "선택한 선수가 담당 구단을 떠났거나 같은 선수인지 확인되지 않아 선택에서 뺐습니다."
         case .stats: return "게임의 성적이 바뀌어 이전 결과를 버리고 다시 계산했습니다."
         }
     }
+
+    static func leagueLost(_ kind: StatKind) -> String {
+        "고른 리그에 두 선수의 \(kind.title) 기록이 없어 담당 구단의 리그로 바꿨습니다."
+    }
+
+    static let unreliable = "게임이 보낸 명단에 같은 선수 번호가 둘 이상 있어 어느 선수인지 확인할 수 없습니다. 비교를 중단하고 자동으로 다시 확인합니다."
+
+    /// Too little was played, whatever it is scaled to.
+    static func smallSample(_ sample: Int32, _ kind: StatKind) -> String {
+        let least = Int32(kind == .batting ? STUDIO_COMPARE_MIN_PA : STUDIO_COMPARE_MIN_OUTS)
+        return "표본 부족. 실제 기록이 \(Playing.text(sample, kind))으로 \(Playing.text(least, kind))보다 적습니다."
+    }
+    static let notJudged = "표본이 부족해 어느 선수가 나은지 표시하지 않습니다. 차이는 참고로만 보세요."
 
     /// Why one side has no numbers, or nothing to scale; nil if all is well.
     static func state(_ state: StudioRecordState, _ kind: StatKind) -> String? {

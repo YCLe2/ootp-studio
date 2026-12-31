@@ -1,9 +1,11 @@
 #include "studio/shared/connection/readonly.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <time.h>
 
 #ifndef SO_NOSIGPIPE
 #error "SO_NOSIGPIPE is required (macOS only)"
@@ -463,9 +465,29 @@ size_t studio_readonly_handle(const StudioReadonlyEngine *engine,
     return RESPONSE_HEADER + (size_t)payload_size;
 }
 
-static bool read_all(int fd, uint8_t *data, size_t size)
+/* False once the time has come; a deadline of zero never does. */
+static bool wait_for_data(int fd, uint64_t deadline)
+{
+    while (deadline != 0) {
+        const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (now >= deadline)
+            return false;
+        const uint64_t left = (deadline - now) / 1000000 + 1;
+        struct pollfd wanted = {.fd = fd, .events = POLLIN};
+        const int n = poll(&wanted, 1, left < 60000 ? (int)left : 60000);
+        if (n > 0)
+            return true;
+        if (n < 0 && errno != EINTR)
+            return false;
+    }
+    return true;
+}
+
+static bool read_all(int fd, uint8_t *data, size_t size, uint64_t deadline)
 {
     while (size > 0) {
+        if (!wait_for_data(fd, deadline))
+            return false;
         ssize_t n = recv(fd, data, size, 0);
         if (n < 0 && errno == EINTR)
             continue;
@@ -505,14 +527,14 @@ bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd)
     size_t size = MAGIC_SIZE;
     uint32_t length = 0;
     /* Check the magic first so a short legacy message cannot stall us. */
-    if (!disable_sigpipe(fd) || !read_all(fd, request, MAGIC_SIZE))
+    if (!disable_sigpipe(fd) || !read_all(fd, request, MAGIC_SIZE, 0))
         return false;
     if (memcmp(request, request_magic, MAGIC_SIZE) == 0) {
-        if (!read_all(fd, request + size, REQUEST_HEADER - MAGIC_SIZE))
+        if (!read_all(fd, request + size, REQUEST_HEADER - MAGIC_SIZE, 0))
             return false;
         size = REQUEST_HEADER;
         if (check_header(request, &length) == STUDIO_READONLY_OK) {
-            if (!read_all(fd, request + size, length))
+            if (!read_all(fd, request + size, length, 0))
                 return false;
             size += length;
         }
@@ -548,11 +570,11 @@ bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request)
 }
 
 static bool receive_reply(int fd, const StudioReadonlyRequest *request,
-                          StudioReadonlyReply *reply)
+                          StudioReadonlyReply *reply, uint64_t deadline)
 {
     uint8_t header[RESPONSE_HEADER];
     uint8_t payload[STUDIO_READONLY_MAX_RESPONSE - RESPONSE_HEADER];
-    if (!read_all(fd, header, sizeof header) ||
+    if (!read_all(fd, header, sizeof header, deadline) ||
         memcmp(header, response_magic, MAGIC_SIZE) != 0 ||
         get16(header + 4) != STUDIO_READONLY_VERSION ||
         get16(header + 6) != (uint32_t)request->command)
@@ -570,7 +592,7 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
         (roster  ? length < ROSTER_PREFIX
          : stats ? length < STATS_PREFIX
                  : length != STATUS_SIZE) ||
-        !read_all(fd, payload, length))
+        !read_all(fd, payload, length, deadline))
         return false;
     reply->identity = get_identity(payload);
     if (!identity_valid(&reply->identity))
@@ -608,11 +630,17 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
 bool studio_readonly_client_receive(int fd, const StudioReadonlyRequest *request,
                                     StudioReadonlyReply *reply)
 {
+    return studio_readonly_client_receive_by(fd, request, reply, 0);
+}
+
+bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *request,
+                                       StudioReadonlyReply *reply, uint64_t deadline)
+{
     if (reply == NULL)
         return false;
     memset(reply, 0, sizeof *reply);
     if (request != NULL && command_valid((uint32_t)request->command) &&
-        receive_reply(fd, request, reply))
+        receive_reply(fd, request, reply, deadline))
         return true;
     memset(reply, 0, sizeof *reply);
     return false;

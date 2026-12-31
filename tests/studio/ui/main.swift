@@ -96,7 +96,8 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     check(row(table.counts, "홈런").better == .second)
     check(row(table.counts, "경기").scaled == [nil, nil])
     check(row(table.counts, "타석").scaled == ["120", "120"])
-    check(!model.comparison!.sides[0].small_sample && !model.comparison!.sides[1].small_sample)
+    check(model.comparison!.sides.allSatisfy { !$0.enlarged && !$0.small_sample })
+    check(!table.isSmallSample)
 
     model.setTarget(600, .batting)
     check(model.comparison == nil) // nothing old while the new one is on its way
@@ -104,7 +105,9 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     table = CompareTable(model.comparison!)
     hits = row(table.counts, "안타")
     check(hits.scaled == ["158.4", "135.0"], "\(hits)")
-    check(model.comparison!.sides[1].small_sample)
+    // Enlarged, but not a small sample: still judged.
+    check(model.comparison!.sides[1].enlarged && !model.comparison!.sides[1].small_sample)
+    check(hits.better == .first)
 
     model.targetText = " 450 "
     model.applyTargetText()
@@ -170,6 +173,122 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     both.setKind(.batting)
     settle(both)
     check(states(both.comparison) == [STUDIO_RECORD_OK, STUDIO_RECORD_NONE])
+}
+
+/// Too little played: the numbers stay, but nobody is called better.
+@MainActor func testSmallSamples() {
+    let model = open(REGULAR, TRAVELLER)
+    model.setLeague(Int32(FARM_LEAGUE)) // 20 plate appearances against 250
+    settle(model)
+    let comparison = model.comparison!
+    check(comparison.sides.map(\.small_sample) == [true, false])
+    check(comparison.sides.allSatisfy { !$0.enlarged })
+    let table = CompareTable(comparison)
+    let average = row(table.rates, "타율"), hits = row(table.counts, "안타")
+    check(table.isSmallSample && average.values == [".500", ".318"] && average.difference == "+.182")
+    check(hits.values == ["9", "70"] && hits.scaled == ["9.0", "5.6"] && hits.difference == "+3.4")
+    check((table.rates + table.counts).allSatisfy { $0.better == .unjudged })
+    check(Messages.smallSample(20, .batting).contains("20타석") &&
+          Messages.smallSample(20, .batting).contains("100타석"))
+    check(Messages.smallSample(89, .pitching).contains("29.2이닝") &&
+          Messages.smallSample(89, .pitching).contains("30이닝"))
+}
+
+/// A league chosen for batting does not stay chosen where there is no pitching in it.
+@MainActor func testLeagueOfKind() {
+    let model = open(TRAVELLER, TWO_WAY)
+    model.setLeague(Int32(FARM_LEAGUE))
+    settle(model)
+    check(model.comparison!.leagueID == Int32(FARM_LEAGUE) && model.notice == nil)
+    model.setKind(.pitching)
+    settle(model)
+    check(model.query.leagueID == 0 && model.comparison!.leagueID == Int32(CLUB_LEAGUE))
+    check(states(model.comparison) == [STUDIO_RECORD_NONE, STUDIO_RECORD_OK])
+    check(model.notice == Messages.leagueLost(.pitching))
+    model.setKind(.batting)
+    settle(model)
+    check(model.query.leagueID == 0 && model.comparison!.leagueID == Int32(CLUB_LEAGUE))
+    check(model.notice == nil)
+}
+
+/// An ID twice: neither is picked, nothing is compared, and nothing crashes.
+@MainActor func testDuplicates() {
+    for id in [REGULAR, LONG_NAME] { // one who is chosen, and one who is not
+        let model = open(REGULAR, BENCH)
+        game_duplicate(Int32(id), true)
+        for _ in 0..<2 {
+            model.refresh()
+            settle(model)
+            expectEmpty(model)
+            check(model.link == .unreliable && model.roster == nil && model.save == nil)
+        }
+        game_duplicate(Int32(id), false)
+        model.refresh()
+        settle(model)
+        check(model.link == .connected && model.found.count == 21)
+        expectEmpty(model)
+    }
+    game_reset()
+    game_duplicate(Int32(REGULAR), true) // from the start
+    let model = CompareModel(reader: GameReader(ask: game_ask, user: nil))
+    model.refresh()
+    settle(model)
+    check(model.link == .unreliable && model.found.isEmpty)
+}
+
+/// The answer to a request that took too long is not shown, whatever it says.
+@MainActor func testTimeouts() {
+    // Held at the last of the three requests, so that the late answer is a complete one;
+    // and at the first, where the reader has to stop asking.
+    for (atStats, noticed, late) in [(true, true, 3), (true, false, 3), (false, true, 1)] {
+        let model = open(REGULAR, BENCH)
+        model.patience = 0.5
+        var shown = 0
+        var links: [CompareModel.Link] = []
+        let watch = [model.$comparison.dropFirst().sink { if $0 != nil { shown += 1 } },
+                     model.$link.dropFirst().sink { links.append($0) }]
+        let requests = game_requests()
+        if atStats { game_hold_stats(true) } else { game_hold(true) }
+        model.refresh()
+        wait { game_requests() == requests + UInt32(late) }
+        spin(0.6)
+        if noticed {
+            for _ in 0..<5 {
+                let start = Date()
+                model.tick()
+                check(Date().timeIntervalSince(start) < 0.05)
+            }
+            spin(0.05)
+            check(model.comparison == nil && model.link == .waiting && model.hasBoth)
+            check(game_requests() == requests + UInt32(late)) // none piles up
+            check(model.isReading)
+        }
+        game_hold(false)
+        game_hold_stats(false)
+        wait { shown > 0 }
+        settle(model)
+        spin(0.05)
+        // The late one was thrown away, and one new reading took its place.
+        check(shown == 1 && game_requests() == requests + UInt32(late) + 3,
+              "\(shown) shown, \(game_requests() - requests) requests")
+        check(links.first == .waiting && links.last == .connected && !links.contains(.disconnected),
+              "\(links)")
+        check(model.hasBoth && !game_was_asked_on_main_thread())
+        watch.forEach { $0.cancel() }
+    }
+
+    // The save changed meanwhile: the choice is not carried over.
+    let model = open(REGULAR, BENCH)
+    model.patience = 0.5
+    game_hold_stats(true)
+    model.refresh()
+    spin(0.6)
+    model.tick()
+    game_set_identity(8, 18, 20310714)
+    game_hold_stats(false)
+    wait { model.link == .connected }
+    expectEmpty(model)
+    check(model.notice == Messages.notice(.save))
 }
 
 @MainActor func testRecords() {
@@ -248,11 +367,11 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     watch.cancel()
 
     // An answer that does not come leaves nothing unverified on screen.
-    model.patience = 0.05
+    model.patience = 0.5
     game_hold(true)
     model.tick()
     check(model.comparison != nil)
-    spin(0.1)
+    spin(0.6)
     model.tick()
     check(model.comparison == nil && model.link == .waiting && model.hasBoth)
     game_hold(false)
@@ -269,8 +388,7 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
 @MainActor func testInvalidation() {
     let changes: [(Reading.Change, () -> Void)] = [
         (.save, { game_set_identity(8, 18, 20310714) }),
-        (.team, { game_set_identity(7, 19, 20310714) }),
-        (.date, { game_set_identity(7, 18, 20310715) })]
+        (.team, { game_set_identity(7, 19, 20310714) })]
     for (change, make) in changes {
         let model = open(REGULAR, BENCH)
         model.search = "김"
@@ -279,7 +397,7 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
         settle(model)
         expectEmpty(model)
         check(model.link == .connected && model.notice == Messages.notice(change))
-        check(model.search.isEmpty == (change != .date))
+        check(model.search.isEmpty)
         // Chosen just before the change was seen: still not carried over.
         let late = open()
         make()
@@ -287,6 +405,37 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
         settle(late)
         expectEmpty(late)
     }
+
+    // Another day in the same save and team: the players stay, the result does not.
+    for day in [UInt32(20310715), 20310713] {
+        let model = open(REGULAR, BENCH)
+        model.search = "김"
+        let before = model.comparison!.result.revision
+        game_set_identity(7, 18, day)
+        game_add_home_run(Int32(REGULAR))
+        model.refresh()
+        settle(model)
+        check(model.query.players.map { $0?.id } == [Int32(REGULAR), Int32(BENCH)])
+        check(model.query.basis?.date == day && model.save?.identity.date == day)
+        check(model.comparison!.result.revision > before && model.search == "김")
+        check(row(CompareTable(model.comparison!).counts, "홈런").values == ["21", "5"])
+        check(model.notice == Messages.notice(.date))
+    }
+    // But only the same people; and if that day's stats cannot be read, no old ones.
+    let next = open(REGULAR, BENCH)
+    game_set_identity(7, 18, 20310715)
+    game_set_birth_date(Int32(REGULAR), 19990909)
+    next.refresh()
+    settle(next)
+    check(next.query.players.map { $0?.id } == [nil, Int32(BENCH)] && next.comparison == nil)
+    check(next.notice == Messages.notice(.players))
+    let unread = open(REGULAR, BENCH)
+    game_set_identity(7, 18, 20310715)
+    game_set_codes(Int32(STUDIO_READONLY_OK.rawValue), Int32(STUDIO_READONLY_OK.rawValue),
+                   Int32(STUDIO_READONLY_PROVIDER_ERROR.rawValue))
+    unread.refresh()
+    settle(unread)
+    check(unread.comparison == nil && unread.hasBoth && unread.statsRefusal != nil)
 
     var model = open(REGULAR, BENCH)
     let revision = model.comparison!.result.revision
@@ -413,7 +562,13 @@ final class TestWindow: NSWindow {
     show(model, "large-dark", width: 1700, height: 1050, dark: true)
     model.setTarget(600, .batting)
     settle(model)
-    show(model, "small-sample", width: 1180, height: 960)
+    show(model, "enlarged", width: 1180, height: 960)
+    model.setTarget(0, .batting)
+    model.remove(1)
+    model.choose(player(model, TRAVELLER))
+    model.setLeague(Int32(FARM_LEAGUE))
+    settle(model)
+    show(model, "too-little-played", width: 1180, height: 960)
     show(open(STARTER, RELIEVER), "pitching", width: 1180, height: 860)
     show(open(TRAVELLER, REGULAR), "no-record", width: 1180, height: 960)
     let changed = open(REGULAR, BENCH)
@@ -432,9 +587,13 @@ MainActor.assumeIsolated {
     testConnection()
     testNumbers()
     testPitching()
+    testSmallSamples()
+    testLeagueOfKind()
     testRecords()
     testChoosing()
     testLateAnswers()
+    testTimeouts()
+    testDuplicates()
     testInvalidation()
     testWindows()
     print("studio ui: ok")

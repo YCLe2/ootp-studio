@@ -94,6 +94,10 @@ static void add_up(const StudioReadonlyStats *stats, uint32_t player,
         return;
     side->state = sum[sample_of(kind)] > 0 ? STUDIO_RECORD_OK : STUDIO_RECORD_UNUSED;
     memcpy(side->counts, sum, sizeof sum);
+    side->small_sample = side->state == STUDIO_RECORD_OK &&
+                         sum[sample_of(kind)] < (kind == STUDIO_READONLY_BATTING
+                                                     ? STUDIO_COMPARE_MIN_PA
+                                                     : STUDIO_COMPARE_MIN_OUTS);
     find_rates(kind, sum, side->rates);
 }
 
@@ -103,7 +107,7 @@ static void scale(StudioReadonlyKind kind, int32_t target, StudioCompareSide *si
     const int32_t sample = side->counts[sample_of(kind)];
     const int used = batting ? STUDIO_BATTING_COUNTS : STUDIO_PITCHING_COUNTS;
     side->factor = (double)target / sample;
-    side->small_sample = target > sample;
+    side->enlarged = target > sample;
     for (int i = 0; i < used; i++)
         if (batting ? i != STUDIO_BATTING_G
                     : i != STUDIO_PITCHING_G && i != STUDIO_PITCHING_GS)

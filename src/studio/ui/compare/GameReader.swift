@@ -75,7 +75,7 @@ struct League: Identifiable, Hashable {
 /// All that the user chose. The reader answers one of these at a time.
 struct CompareQuery: Equatable {
     var players: [Player?] = [nil, nil]
-    /// Where the players were chosen. They are dropped anywhere else.
+    /// Where the players were last seen. They are dropped in any other save or team.
     var basis: SaveIdentity?
     var seasonsBack: UInt32 = 0
     /// nil: pitching for two pitchers, otherwise batting.
@@ -106,6 +106,8 @@ struct Reading {
         case read
         case refused(StudioReadonlyCode)
         case disconnected
+        /// The roster has the same ID twice.
+        case unreliable
     }
     enum Change: Equatable { case save, team, date, players, stats }
 
@@ -130,6 +132,7 @@ final class GameReader: @unchecked Sendable {
     private var roster: Roster?
     private var rosterSnapshot: UInt64 = 0
     private var lastAsked: (players: [Int32], seasonsBack: UInt32) = ([], 0)
+    private var deadline: TimeInterval = 0
 
     /// The user pointer has to outlive the reader.
     init(ask: @escaping StudioTeamViewAsk, user: UnsafeMutableRawPointer?) {
@@ -147,21 +150,43 @@ final class GameReader: @unchecked Sendable {
         stats.deallocate()
     }
 
-    /// Answers on the main thread.
-    func read(_ query: CompareQuery, done: @escaping @MainActor (Reading) -> Void) {
+    /// Counts neither sleep nor changes of the clock.
+    static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Answers on the main thread. The limit is for all requests of this reading
+    /// together: after it the game is asked nothing more, as nobody waits for that.
+    func read(_ query: CompareQuery, limit: TimeInterval,
+              done: @escaping @MainActor (Reading) -> Void) {
         queue.async {
+            self.deadline = Self.now + limit
             let reading = self.readNow(query)
             DispatchQueue.main.async { done(reading) }
         }
     }
 
+    /// What the C side asks through; the user is the reader, which `read` keeps alive.
+    private static let askInTime: StudioTeamViewAsk = { user, request, reply in
+        let reader = Unmanaged<GameReader>.fromOpaque(user!).takeUnretainedValue()
+        guard now < reader.deadline else {
+            memset(reply!, 0, MemoryLayout<StudioReadonlyReply>.size)
+            return false
+        }
+        return reader.ask(reader.user, request, reply)
+    }
+    private var me: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
+
     private func readNow(_ query: CompareQuery) -> Reading {
-        let change = studio_team_view_refresh(team, ask, user)
-        if change == STUDIO_TEAM_VIEW_DISCONNECTED || change == STUDIO_TEAM_VIEW_REFUSED {
+        let change = studio_team_view_refresh(team, Self.askInTime, me)
+        let failure: Reading.Outcome? = switch change {
+        case STUDIO_TEAM_VIEW_DISCONNECTED: .disconnected
+        case STUDIO_TEAM_VIEW_REFUSED: .refused(team.pointee.code)
+        case STUDIO_TEAM_VIEW_UNRELIABLE: .unreliable
+        default: nil
+        }
+        if let failure {
             studio_stats_view_clear(stats)
             roster = nil
-            return Reading(outcome: change == STUDIO_TEAM_VIEW_DISCONNECTED
-                ? .disconnected : .refused(team.pointee.code))
+            return Reading(outcome: failure)
         }
         if roster == nil || rosterSnapshot != team.pointee.snapshot {
             roster = Roster(copying: team)
@@ -178,19 +203,21 @@ final class GameReader: @unchecked Sendable {
         return reading
     }
 
-    /// The chosen players that are still the same people on the same team and day.
+    /// The chosen players that are still the same people on the same team. A new day
+    /// keeps them, once the roster of that day has them.
     private func keep(_ query: CompareQuery, identity: SaveIdentity,
                       change: inout Reading.Change?) -> [Player?] {
         if let basis = query.basis, basis != identity {
             change = basis.generation != identity.generation ? .save
                 : basis.teamID != identity.teamID ? .team : .date
-            return [nil, nil]
+            if change != .date { return [nil, nil] }
         }
-        let known = Dictionary(uniqueKeysWithValues: roster!.players.map { ($0.id, $0) })
         let kept = query.players.map { player -> Player? in
-            guard let player, let now = known[player.id],
-                  now.birthDate == player.birthDate else { return nil }
-            return now
+            guard let player else { return nil }
+            // The team view refuses a roster with an ID twice. Never pick one of them.
+            let known = roster!.players.filter { $0.id == player.id }
+            guard known.count == 1, known[0].birthDate == player.birthDate else { return nil }
+            return known[0]
         }
         if zip(kept, query.players).contains(where: { ($0 == nil) != ($1 == nil) }) {
             change = .players
@@ -208,13 +235,14 @@ final class GameReader: @unchecked Sendable {
             return
         }
         let before = stats.pointee.revision
-        let change = studio_stats_view_refresh(stats, team, query.seasonsBack, ask, user)
+        let change = studio_stats_view_refresh(stats, team, query.seasonsBack,
+                                               Self.askInTime, me)
         guard change == STUDIO_STATS_VIEW_SAME || change == STUDIO_STATS_VIEW_CHANGED else {
             reading.statsRefusal = change == STUDIO_STATS_VIEW_DISCONNECTED
                 ? .disconnected : .refused(stats.pointee.code)
             return
         }
-        if before != 0, before != stats.pointee.revision,
+        if reading.change == nil, before != 0, before != stats.pointee.revision,
            lastAsked.players == ids, lastAsked.seasonsBack == query.seasonsBack {
             reading.change = .stats
         }
@@ -224,9 +252,10 @@ final class GameReader: @unchecked Sendable {
         let kind = query.kind ??
             (studio_ui_position(stats, 0) == 1 && studio_ui_position(stats, 1) == 1
                 ? .pitching : .batting)
-        // Another league only while one of the two still has lines of it.
-        let league = lines.contains { !$0.excluded && $0.league_id == query.leagueID }
-            ? query.leagueID : 0
+        // Another league only while one of the two has lines of it, of the kind shown.
+        let league = lines.contains {
+            !$0.excluded && $0.league_id == query.leagueID && $0.kind == Int32(kind.rawValue)
+        } ? query.leagueID : 0
         var result = StudioComparison()
         studio_compare(stats, kind.raw, league,
                        kind == .batting ? query.plateAppearances : query.outs, &result)

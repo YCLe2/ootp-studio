@@ -25,6 +25,9 @@ clang "${flags[@]}" -DLOAD_ADDRESS=0 -dynamiclib tests/studio/live/load.c -o "$t
 clang "${flags[@]}" "$connection/readonly.c" "$connection/listener.c" \
     tests/studio/integration/listener.c -o "$tmp/listener"
 "$tmp/listener" "$tmp"
+clang "${flags[@]}" "$connection"/{readonly,listener,client}.c \
+    tests/studio/integration/client.c -o "$tmp/client_limits"
+"$tmp/client_limits" "$tmp"
 
 fail() { echo "attach: $1" >&2; exit 1; }
 start() {

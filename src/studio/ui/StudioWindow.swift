@@ -77,7 +77,7 @@ struct StatusBar: View {
         case .connected: return "연결됨"
         case .waiting: return "응답 대기 중"
         case .disconnected: return "연결 안 됨"
-        case .refused: return "읽을 수 없음"
+        case .refused, .unreliable: return "읽을 수 없음"
         }
     }
 
@@ -86,14 +86,14 @@ struct StatusBar: View {
         case .connected: return "checkmark.circle.fill"
         case .connecting, .waiting: return "clock"
         case .disconnected: return "xmark.circle"
-        case .refused: return "exclamationmark.triangle"
+        case .refused, .unreliable: return "exclamationmark.triangle"
         }
     }
 
     private var color: Color {
         switch model.link {
         case .connected: return .green
-        case .refused: return .orange
+        case .refused, .unreliable: return .orange
         default: return .secondary
         }
     }

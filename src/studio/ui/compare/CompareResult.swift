@@ -14,12 +14,12 @@ struct CompareResult: View {
             if comparison.result.outcome == STUDIO_COMPARE_SCALED ||
                 comparison.result.outcome == STUDIO_COMPARE_UNSCALED {
                 Grid(alignment: .trailing, horizontalSpacing: 0, verticalSpacing: 0) {
-                    header(["비율", "A", "B", "", "", "A−B", "우위"])
+                    header(["비율", "A", "B", "", "", "A−B", table.isSmallSample ? "" : "우위"])
                     ForEach(table.rates) { StatRow(row: $0, showsScaled: false) }
                     GridRow { Color.clear.frame(height: 12).gridCellColumns(7) }
                     header(["횟수", "A 실제", "B 실제",
                             isScaled ? "A 환산" : "", isScaled ? "B 환산" : "",
-                            isScaled ? "환산 A−B" : "", isScaled ? "우위" : ""])
+                            isScaled ? "환산 A−B" : "", isScaled && !table.isSmallSample ? "우위" : ""])
                     ForEach(table.counts) { StatRow(row: $0, showsScaled: isScaled) }
                 }
                 if isScaled {
@@ -45,12 +45,18 @@ struct CompareResult: View {
         for (i, side) in comparison.sides.enumerated() {
             if let state = Messages.state(side.state, comparison.kind) {
                 reasons.append("\(Place.letters[i]): \(state)")
-            } else if side.small_sample {
-                let sample = withUnsafeBytes(of: side.counts) { $0.bindMemory(to: Int32.self)[
-                    Int(comparison.kind == .batting ? STUDIO_BATTING_PA : STUDIO_PITCHING_OUTS)] }
-                reasons.append("\(Place.letters[i]): 표본 부족. 실제 \(Playing.text(sample, comparison.kind))의 기록을 \(factor(i))배로 늘린 값이니 주의해서 보세요.")
+                continue
+            }
+            let sample = withUnsafeBytes(of: side.counts) { $0.bindMemory(to: Int32.self)[
+                Int(comparison.kind == .batting ? STUDIO_BATTING_PA : STUDIO_PITCHING_OUTS)] }
+            if side.small_sample {
+                reasons.append("\(Place.letters[i]): \(Messages.smallSample(sample, comparison.kind))")
+            }
+            if side.enlarged {
+                reasons.append("\(Place.letters[i]): 확대 환산. 실제 \(Playing.text(sample, comparison.kind))의 기록을 \(factor(i))배로 늘린 값이니 주의해서 보세요.")
             }
         }
+        if comparison.sides.contains(where: { $0.small_sample }) { reasons.append(Messages.notJudged) }
         if comparison.result.outcome == STUDIO_COMPARE_UNSCALED {
             reasons.append("두 선수의 기록이 모두 있어야 같은 출전량으로 환산합니다.")
         }

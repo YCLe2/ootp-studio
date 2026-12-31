@@ -9,8 +9,10 @@
 
 /*
  * The app's copy of the managed team's players: search, and a selection of up to
- * two. It belongs to one save, team and game date. As soon as an answer differs, is
- * refused or does not come, the players and the selection are dropped together.
+ * two. It belongs to one save, team and game date. As soon as an answer has another
+ * save or team, is refused, makes no sense or does not come, the players and the
+ * selection are dropped together. On another date the players are replaced, and those
+ * selected stay if the new roster has them, with the same birth date.
  *
  * It does no IO of its own and is not thread safe.
  */
@@ -21,10 +23,12 @@ typedef enum {
     STUDIO_TEAM_VIEW_LOADED,       /* There was no team before. */
     STUDIO_TEAM_VIEW_SAVE_CHANGED, /* Another save, or the same one loaded again. */
     STUDIO_TEAM_VIEW_TEAM_CHANGED,
-    STUDIO_TEAM_VIEW_DATE_CHANGED,
-    STUDIO_TEAM_VIEW_PLAYERS_CHANGED, /* A selected player left; the rest stays. */
+    STUDIO_TEAM_VIEW_DATE_CHANGED, /* All who were selected stay. */
+    STUDIO_TEAM_VIEW_PLAYERS_CHANGED, /* A selected player left; the rest stays. The
+                                       * date may have changed too. */
     STUDIO_TEAM_VIEW_REFUSED,      /* See code: denied, stale or not readable now. */
-    STUDIO_TEAM_VIEW_DISCONNECTED
+    STUDIO_TEAM_VIEW_DISCONNECTED,
+    STUDIO_TEAM_VIEW_UNRELIABLE    /* A roster with the same ID twice. */
 } StudioTeamViewChange;
 
 /* Sends one request and receives its reply; false without a valid reply. */

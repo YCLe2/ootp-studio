@@ -19,6 +19,8 @@ struct CompareTable {
 
     let rates: [Row]
     let counts: [Row]
+    /// Too little was played to call either better: every row is unjudged.
+    let isSmallSample: Bool
 
     private enum Good { case high, low, neither }
     private enum Format {
@@ -72,6 +74,8 @@ struct CompareTable {
         let kind = comparison.kind
         let sides = comparison.sides
         let isScaled = comparison.result.outcome == STUDIO_COMPARE_SCALED
+        let isSmall = sides.contains { $0.small_sample }
+        isSmallSample = isSmall
         let hasCounts = sides.map {
             $0.state == STUDIO_RECORD_OK || $0.state == STUDIO_RECORD_UNUSED
         }
@@ -82,7 +86,7 @@ struct CompareTable {
         rates = (kind == .batting ? Self.battingRates : Self.pitchingRates).enumerated().map {
             let (i, (label, format, good)) = $0
             let units = rateValues.map { format.units($0[i]) }
-            let (difference, better) = Self.judge(units, format, good)
+            let (difference, better) = Self.judge(units, format, isSmall ? .neither : good)
             return Row(id: "rate-\(i)", label: label, values: units.map { $0.map { format.text($0) } },
                        scaled: [nil, nil], difference: difference, better: better)
         }
@@ -102,7 +106,7 @@ struct CompareTable {
                            scaled: [target, target], difference: nil, better: .unjudged)
             }
             let units = scaledValues.map { isScaled ? Format.count.units($0[i]) : nil }
-            let (difference, better) = Self.judge(units, .count, good)
+            let (difference, better) = Self.judge(units, .count, isSmall ? .neither : good)
             return Row(id: "count-\(i)", label: label, values: values,
                        scaled: units.map { $0.map { Format.count.text($0) } },
                        difference: difference, better: better)

@@ -55,7 +55,8 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static struct {
     StudioReadonlyIdentity identity;
     int32_t codes[4];
-    bool lost, held, on_main, gone[PEOPLE];
+    bool lost, held, stats_held, on_main, gone[PEOPLE];
+    int32_t twice;
     uint32_t birth[PEOPLE];
     unsigned requests;
     Line lines[LINES];
@@ -117,7 +118,9 @@ void game_add_home_run(int32_t id)
         line->counts[STUDIO_BATTING_HR]++;
     });
 }
+void game_duplicate(int32_t id, bool twice) { LOCKED(game.twice = twice ? id : 0); }
 void game_hold(bool held) { LOCKED(game.held = held); }
+void game_hold_stats(bool held) { LOCKED(game.stats_held = held); }
 unsigned game_requests(void)
 {
     unsigned n;
@@ -174,7 +177,7 @@ bool game_ask(void *user, const StudioReadonlyRequest *request,
     pthread_mutex_lock(&lock);
     game.requests++;
     game.on_main |= pthread_main_np() != 0;
-    while (game.held)
+    while (game.held || (game.stats_held && request->command == STUDIO_READONLY_STATS))
         pthread_cond_wait(&changed, &lock);
     const bool lost = game.lost;
     reply->code = (StudioReadonlyCode)game.codes[request->command];
@@ -196,6 +199,10 @@ bool game_ask(void *user, const StudioReadonlyRequest *request,
                 strlcpy(reply->players[n].name, people[i].name, STUDIO_READONLY_NAME_SIZE);
                 strlcpy(reply->players[n].original_name, people[i].original,
                         STUDIO_READONLY_NAME_SIZE);
+                if (people[i].id == game.twice) {
+                    reply->players[reply->count] = reply->players[n];
+                    reply->players[reply->count++].birth_date++;
+                }
             }
         } else {
             fill_stats(&request->stats, &reply->stats);

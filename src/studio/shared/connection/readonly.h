@@ -246,5 +246,9 @@ typedef struct {
 bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request);
 bool studio_readonly_client_receive(int fd, const StudioReadonlyRequest *request,
                                     StudioReadonlyReply *reply);
+/* The same, but all of it by a time of CLOCK_UPTIME_RAW in nanoseconds. A socket's own
+ * timeout starts again with every piece that arrives. Zero: no such limit. */
+bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *request,
+                                       StudioReadonlyReply *reply, uint64_t deadline);
 
 #endif

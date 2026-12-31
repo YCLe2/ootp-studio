@@ -156,7 +156,8 @@ static void test_changes(void)
         {{8, 1, 1, 20260319}, STUDIO_TEAM_VIEW_SAVE_CHANGED},
         {{7, 1, 2, 20260318}, STUDIO_TEAM_VIEW_TEAM_CHANGED},
         {{7, 3, 1, 20260318}, STUDIO_TEAM_VIEW_TEAM_CHANGED},
-        {{7, 1, 1, 20260319}, STUDIO_TEAM_VIEW_DATE_CHANGED}
+        {{7, 1, 1, 20260319}, STUDIO_TEAM_VIEW_DATE_CHANGED},
+        {{7, 1, 1, 20260317}, STUDIO_TEAM_VIEW_DATE_CHANGED}
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         open_game();
@@ -164,8 +165,48 @@ static void test_changes(void)
         game.identity = cases[i].identity;
         CHECK(refresh() == cases[i].change);
         CHECK(view.snapshot > snapshot && view.roster.count == 3);
-        CHECK(view.selected_count == 0 && view.selected[0] == 0);
+        CHECK(view.roster.identity.date == cases[i].identity.date);
+        if (cases[i].change == STUDIO_TEAM_VIEW_DATE_CHANGED)
+            CHECK(view.selected_count == 2 && view.selected[0] == 101 &&
+                  view.selected[1] == 102);
+        else
+            CHECK(view.selected_count == 0 && view.selected[0] == 0);
         CHECK(refresh() == STUDIO_TEAM_VIEW_SAME);
+    }
+
+    open_game(); /* The next day one is gone, and then the other is someone else. */
+    game.identity.date++;
+    game.roster.players[0].player_id = 999;
+    CHECK(refresh() == STUDIO_TEAM_VIEW_PLAYERS_CHANGED);
+    CHECK(view.selected_count == 1 && view.selected[0] == 102);
+    game.identity.date++;
+    game.roster.players[1].birth_date++;
+    CHECK(refresh() == STUDIO_TEAM_VIEW_PLAYERS_CHANGED && view.selected_count == 0);
+
+    for (int step = 0; step < 2; step++) { /* The next day, but no roster. */
+        open_game();
+        game.identity.date++;
+        if (step == 0)
+            game.lost[1] = true;
+        else
+            game.code[1] = STUDIO_READONLY_PROVIDER_ERROR;
+        CHECK(refresh() ==
+              (step == 0 ? STUDIO_TEAM_VIEW_DISCONNECTED : STUDIO_TEAM_VIEW_REFUSED));
+        expect_empty();
+    }
+}
+
+static void test_duplicates(void)
+{
+    for (int same_person = 0; same_person < 2; same_person++) {
+        open_game();
+        add(102, same_person ? "영찬 이" : "Somebody Else", "Yeong-chan Lee");
+        game.roster.players[3].birth_date += same_person ? 0 : 1;
+        CHECK(refresh() == STUDIO_TEAM_VIEW_UNRELIABLE);
+        expect_empty();
+        CHECK(refresh() == STUDIO_TEAM_VIEW_UNRELIABLE);
+        game.roster.count--;
+        CHECK(refresh() == STUDIO_TEAM_VIEW_LOADED && view.selected_count == 0);
     }
 }
 
@@ -206,6 +247,7 @@ int main(void)
     test_search();
     test_select();
     test_changes();
+    test_duplicates();
     test_failures();
     puts("studio team view: ok");
     return 0;

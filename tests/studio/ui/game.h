@@ -18,8 +18,11 @@ void game_disconnect(bool lost);
 void game_remove(int32_t player_id);
 void game_set_birth_date(int32_t player_id, uint32_t date);
 void game_add_home_run(int32_t player_id); /* in the club's league, this season */
-/* While held, requests wait. */
+/* Sends the player twice, the second time with another birth date. */
+void game_duplicate(int32_t player_id, bool twice);
+/* While held, requests wait; or only those for stats. */
 void game_hold(bool held);
+void game_hold_stats(bool held);
 unsigned game_requests(void);
 bool game_was_asked_on_main_thread(void);
 

@@ -26,6 +26,9 @@ struct CompareScreen: View {
         case .refused(let code):
             ContentUnavailableView("선수를 표시할 수 없습니다", systemImage: "exclamationmark.triangle",
                                    description: Text(Messages.refusal(code)))
+        case .unreliable:
+            ContentUnavailableView("선수 명단을 믿을 수 없습니다", systemImage: "exclamationmark.triangle",
+                                   description: Text(Messages.unreliable))
         case .disconnected:
             ContentUnavailableView(
                 "게임에 연결되지 않았습니다", systemImage: "cable.connector.slash",

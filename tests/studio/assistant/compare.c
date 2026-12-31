@@ -82,13 +82,13 @@ static void test_batting(void)
     CHECK(near(a->rates[STUDIO_BATTING_BABIP], 131.0 / 382));
     CHECK(near(a->rates[STUDIO_BATTING_BB_RATE], 65 / 600.0));
     CHECK(near(a->rates[STUDIO_BATTING_SO_RATE], 0.2));
-    CHECK(near(a->factor, 1 / 6.0) && !a->small_sample && !b->small_sample);
+    CHECK(near(a->factor, 1 / 6.0) && !a->enlarged && !b->enlarged);
     CHECK(near(a->scaled[STUDIO_BATTING_H], 26) && near(b->scaled[STUDIO_BATTING_H], 27));
     CHECK(isnan(a->scaled[STUDIO_BATTING_G]) && a->counts[STUDIO_BATTING_G] == 150);
 
     compare(BAT, 0, 600); /* A11 */
-    CHECK(result.target == 600 && near(b->factor, 6) && b->small_sample);
-    CHECK(!a->small_sample && near(b->scaled[STUDIO_BATTING_HR], 18));
+    CHECK(result.target == 600 && near(b->factor, 6) && b->enlarged);
+    CHECK(!a->enlarged && near(b->scaled[STUDIO_BATTING_HR], 18));
     CHECK(b->counts[STUDIO_BATTING_HR] == 3 && near(b->rates[STUDIO_BATTING_AVG], 0.3));
 
     /* The order does not matter, and the same player twice is equal: A01. */
@@ -188,7 +188,7 @@ static void test_pitching(void)
     CHECK(near(a->scaled[STUDIO_PITCHING_OUTS], 100));
     CHECK(isnan(b->scaled[STUDIO_PITCHING_G]) && isnan(b->scaled[STUDIO_PITCHING_GS]));
     compare(PITCH, 0, 540);
-    CHECK(near(b->factor, 5.4) && b->small_sample);
+    CHECK(near(b->factor, 5.4) && b->enlarged);
 
     reset(); /* Runs without an out: the ERA is not zero, it is nothing. */
     int32_t *c = add(0, PITCH, MLB, CLUB, zeros);
@@ -199,6 +199,40 @@ static void test_pitching(void)
     CHECK(result.sides[0].counts[STUDIO_PITCHING_ER] == 3);
     CHECK(isnan(result.sides[0].rates[STUDIO_PITCHING_ERA]));
     CHECK(isnan(result.sides[0].rates[STUDIO_PITCHING_HR9]));
+}
+
+/* A21 and A22: by what was really played, not by the target. */
+static void test_small_samples(void)
+{
+    static const struct { StudioReadonlyKind kind; int32_t sample; bool small; } cases[] = {
+        {BAT, 1, true}, {BAT, 99, true}, {BAT, 100, false}, {BAT, 101, false},
+        {PITCH, 1, true}, {PITCH, 89, true}, {PITCH, 90, false}, {PITCH, 91, false}};
+    CHECK(STUDIO_COMPARE_MIN_PA == 100 && STUDIO_COMPARE_MIN_OUTS == 90);
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const bool batting = cases[i].kind == BAT;
+        const int field = batting ? STUDIO_BATTING_PA : STUDIO_PITCHING_OUTS;
+        reset();
+        add(0, cases[i].kind, MLB, CLUB, zeros)[field] = cases[i].sample;
+        add(1, cases[i].kind, MLB, CLUB, batting ? regular : starter);
+        const int32_t targets[] = {0, 1, 600};
+        for (int t = 0; t < 3; t++) {
+            compare(cases[i].kind, 0, targets[t]);
+            CHECK(result.outcome == STUDIO_COMPARE_SCALED);
+            CHECK(result.sides[0].small_sample == cases[i].small);
+            CHECK(!result.sides[1].small_sample);
+            CHECK(result.sides[0].enlarged == (targets[t] > cases[i].sample));
+            CHECK(result.sides[0].counts[field] == cases[i].sample);
+        }
+    }
+
+    reset(); /* Two clubs together are enough; one of them would not be. */
+    add(0, BAT, MLB, CLUB, zeros)[STUDIO_BATTING_PA] = 60;
+    add(0, BAT, MLB, OTHER, zeros)[STUDIO_BATTING_PA] = 40;
+    add(1, BAT, MLB, CLUB, zeros)[STUDIO_BATTING_G] = 1; /* nothing to judge */
+    compare(BAT, 0, 0);
+    CHECK(!result.sides[0].small_sample);
+    CHECK(result.sides[1].state == STUDIO_RECORD_UNUSED && !result.sides[1].small_sample);
+    CHECK(result.outcome == STUDIO_COMPARE_UNSCALED);
 }
 
 /* A18: nothing but the record a bad line belongs to is held back. */
@@ -295,6 +329,7 @@ int main(void)
     test_leagues();
     test_states();
     test_pitching();
+    test_small_samples();
     test_scope();
     test_two_way();
     test_input();

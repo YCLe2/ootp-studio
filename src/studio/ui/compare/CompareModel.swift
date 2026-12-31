@@ -8,6 +8,7 @@ final class CompareModel: ObservableObject {
     enum Link: Equatable {
         case connecting, connected, waiting, disconnected
         case refused(StudioReadonlyCode)
+        case unreliable
     }
 
     @Published private(set) var link = Link.connecting
@@ -27,11 +28,12 @@ final class CompareModel: ObservableObject {
 
     private let reader: GameReader
     private var number: UInt64 = 0
-    private var startedAt: Date?
+    private var startedAt: TimeInterval?
     private var lastKind = StatKind.batting // so that a new request does not flip it
     private var timer: AnyCancellable?
 
-    /// How long an unanswered request leaves the last result on screen.
+    /// How long an unanswered request leaves the last result on screen. An answer that
+    /// takes longer is not used at all.
     var patience: TimeInterval = 3
 
     init(reader: GameReader) {
@@ -53,20 +55,27 @@ final class CompareModel: ObservableObject {
     func stop() { timer = nil }
 
     func tick() {
-        if let startedAt, Date().timeIntervalSince(startedAt) >= patience {
-            // Nobody can say any more whether this is still true.
-            comparison = nil
-            link = .waiting
-        }
+        if isLate { giveUp() }
         refresh()
     }
 
-    /// At most one request is under way; `receive` starts the next.
+    /// At most one request is under way, also after it is too late, so that none pile up
+    /// behind a game that does not answer. `receive` starts the next.
     func refresh() {
         guard startedAt == nil else { return }
-        startedAt = Date()
+        startedAt = GameReader.now
         let asked = number
-        reader.read(query) { [weak self] in self?.receive($0, asked: asked) }
+        reader.read(query, limit: patience) { [weak self] in self?.receive($0, asked: asked) }
+    }
+
+    private var isLate: Bool { startedAt.map { GameReader.now - $0 >= patience } ?? false }
+
+    /// Nobody can say any more whether what is on screen is still true. The choice stays
+    /// and is checked with the next answer.
+    private func giveUp() {
+        comparison = nil
+        statsRefusal = nil
+        link = .waiting
     }
 
     private func change(_ edit: (inout CompareQuery) -> Void) {
@@ -82,15 +91,19 @@ final class CompareModel: ObservableObject {
     }
 
     private func receive(_ reading: Reading, asked: UInt64) {
+        let late = isLate // whether or not `tick` has noticed
         startedAt = nil
-        guard asked == number else { return refresh() }
+        if late { giveUp() }
+        guard !late, asked == number else { return refresh() }
         lastRead = Date()
         switch reading.outcome {
         case .disconnected:
             clear(link: .disconnected)
+        case .unreliable:
+            clear(link: .unreliable)
         case .refused(let code):
             // The choice may be right again in a moment, and is checked against the
-            // save, day and birth dates before it is used.
+            // save, team and birth dates before it is used.
             let chosen = Messages.isPassing(code) ? query : nil
             let typed = search
             clear(link: .refused(code))
@@ -104,8 +117,12 @@ final class CompareModel: ObservableObject {
                 activeSlot = reading.players.firstIndex { $0 == nil } ?? activeSlot
             }
             query.basis = query.players.contains { $0 != nil } ? reading.save?.identity : nil
+            var leagueLost: StatKind?
             if let comparison = reading.comparison, query.leagueID != 0,
-               comparison.leagueID != query.leagueID { query.leagueID = 0 }
+               comparison.leagueID != query.leagueID {
+                query.leagueID = 0
+                leagueLost = comparison.kind
+            }
             comparison = reading.comparison
             if let comparison, comparison.kind != lastKind {
                 lastKind = comparison.kind
@@ -115,6 +132,8 @@ final class CompareModel: ObservableObject {
             if let change = reading.change {
                 notice = Messages.notice(change)
                 if change == .save || change == .team { search = "" }
+            } else if let leagueLost {
+                notice = Messages.leagueLost(leagueLost)
             }
         }
     }
