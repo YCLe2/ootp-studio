@@ -1,0 +1,18 @@
+#ifndef STUDIO_SHARED_CONNECTION_CLIENT_H
+#define STUDIO_SHARED_CONNECTION_CLIENT_H
+
+#include "studio/shared/connection/readonly.h"
+
+/* The host answers from a thread of its own, so only a stopped game takes longer. */
+enum { STUDIO_CLIENT_TIMEOUT_SECONDS = 5 };
+
+/*
+ * Asks the host at a socket path, one connection per request, and blocks until the
+ * reply or the timeout. The user is the path as a C string, so that this is a
+ * StudioTeamViewAsk. False, with a zeroed reply, without a valid reply or if the
+ * socket belongs to another user. Not for the main thread.
+ */
+bool studio_client_ask(void *path, const StudioReadonlyRequest *request,
+                       StudioReadonlyReply *reply);
+
+#endif

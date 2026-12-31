@@ -107,7 +107,8 @@ static Mock new_mock(void)
                 STUDIO_SAVE_LOADED, STUDIO_TEAM_CLUB,
                 STUDIO_LEAGUE_SUPPORTED
             },
-            .identity = {UINT64_C(0x8000000100000002), ORG, ORG, 20280229}
+            .identity = {UINT64_C(0x8000000100000002), ORG, ORG, 20280229},
+            .team_name = "뉴욕 양키스", .league_name = "MLB"
         },
         .close_fd = -1,
         .players = world,
@@ -226,6 +227,8 @@ static void test_normal(void)
     CHECK(reply.identity.generation == mock.context.identity.generation);
     CHECK(reply.identity.organization_id == ORG && reply.identity.team_id == ORG);
     CHECK(reply.identity.date == 20280229);
+    CHECK(strcmp(reply.team_name, "뉴욕 양키스") == 0);
+    CHECK(strcmp(reply.league_name, "MLB") == 0);
     CHECK(mock.context_calls == 1 && mock.player_calls == 0);
 
     StudioReadonlyRequest request = roster_for(&mock, 3);
@@ -299,7 +302,8 @@ static void test_malformed(void)
         {5, 0, STUDIO_READONLY_BAD_VERSION},
         {5, 1, STUDIO_READONLY_BAD_VERSION}, /* rows without names */
         {5, 2, STUDIO_READONLY_BAD_VERSION}, /* no stats */
-        {5, 4, STUDIO_READONLY_BAD_VERSION},
+        {5, 3, STUDIO_READONLY_BAD_VERSION}, /* no team name */
+        {5, 5, STUDIO_READONLY_BAD_VERSION},
         {7, 0, STUDIO_READONLY_BAD_COMMAND},
         {7, 4, STUDIO_READONLY_BAD_COMMAND},
         {7, STUDIO_READONLY_STATS, STUDIO_READONLY_BAD_LENGTH},

@@ -38,6 +38,8 @@ typedef struct {
     uint64_t snapshot;
     uint64_t last_snapshot;
     StudioReadonlyCode code; /* Of the last refusal. */
+    char team_name[STUDIO_READONLY_NAME_SIZE]; /* Only to be shown; may be empty. */
+    char league_name[STUDIO_READONLY_NAME_SIZE];
     StudioReadonlyReply roster;
     int32_t selected[STUDIO_TEAM_VIEW_MAX_SELECTED]; /* Player IDs, in order. */
     size_t selected_count;

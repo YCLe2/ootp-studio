@@ -17,6 +17,7 @@ typedef struct {
     StudioReadonlyIdentity identity;
     StudioReadonlyReply roster; /* players only */
     StudioReadonlyCode code[2]; /* status, roster */
+    const char *team_name;
     bool lost[2];
     bool day_passes; /* between the two requests */
     unsigned asked[2];
@@ -47,6 +48,10 @@ static bool ask(void *user, const StudioReadonlyRequest *request,
         reply->code = STUDIO_READONLY_OK;
     }
     reply->identity = g->identity;
+    if (i == 0) {
+        strlcpy(reply->team_name, g->team_name, sizeof reply->team_name);
+        strlcpy(reply->league_name, "MLB", sizeof reply->league_name);
+    }
     return true;
 }
 
@@ -70,17 +75,20 @@ static void open_game(void)
     memset(&view, 0, sizeof view);
     game.identity = (StudioReadonlyIdentity){7, 1, 1, 20260318};
     game.code[0] = game.code[1] = STUDIO_READONLY_OK;
+    game.team_name = "양키스";
     add(101, "José Ramírez", "José Ramírez");
     add(102, "영찬 이", "Yeong-chan Lee");
     add(1010, "Joe Lee", "Joe Lee");
     CHECK(refresh() == STUDIO_TEAM_VIEW_LOADED);
     CHECK(view.snapshot != 0 && view.roster.count == 3);
+    CHECK(strcmp(view.team_name, "양키스") == 0 && strcmp(view.league_name, "MLB") == 0);
     CHECK(studio_team_view_select(&view, 101) && studio_team_view_select(&view, 102));
 }
 
 static void expect_empty(void)
 {
     uint32_t position;
+    CHECK(view.team_name[0] == '\0' && view.league_name[0] == '\0');
     CHECK(view.snapshot == 0 && view.roster.count == 0 && view.selected_count == 0);
     CHECK(view.selected[0] == 0 && view.selected[1] == 0);
     CHECK(view.roster.players[0].player_id == 0);
@@ -125,6 +133,9 @@ static void test_select(void)
     const uint64_t snapshot = view.snapshot;
     CHECK(refresh() == STUDIO_TEAM_VIEW_SAME);
     CHECK(view.snapshot == snapshot && view.selected_count == 2);
+    game.team_name = "메츠"; /* only shown, so no new snapshot */
+    CHECK(refresh() == STUDIO_TEAM_VIEW_SAME && view.snapshot == snapshot);
+    CHECK(strcmp(view.team_name, "메츠") == 0);
     strlcpy(game.roster.players[0].name, "Renamed", STUDIO_READONLY_NAME_SIZE);
     CHECK(refresh() == STUDIO_TEAM_VIEW_SAME);
     CHECK(view.snapshot > snapshot && view.selected_count == 2);

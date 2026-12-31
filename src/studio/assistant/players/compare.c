@@ -16,9 +16,8 @@ static bool is_damaged(StudioReadonlyKind kind, const int32_t *c)
         if (c[i] < 0 || c[i] > 100000) /* and no sum of lines can overflow */
             return true;
     if (kind == STUDIO_READONLY_BATTING)
-        return c[STUDIO_BATTING_H] > c[STUDIO_BATTING_AB] ||
-               /* No at-bat is both. This covers more strikeouts than at-bats too. */
-               c[STUDIO_BATTING_H] + c[STUDIO_BATTING_SO] > c[STUDIO_BATTING_AB] ||
+        /* No at-bat is both. This covers either alone above the at-bats too. */
+        return c[STUDIO_BATTING_H] + c[STUDIO_BATTING_SO] > c[STUDIO_BATTING_AB] ||
                c[STUDIO_BATTING_2B] + c[STUDIO_BATTING_3B] + c[STUDIO_BATTING_HR] >
                    c[STUDIO_BATTING_H] ||
                c[STUDIO_BATTING_AB] + c[STUDIO_BATTING_BB] + c[STUDIO_BATTING_HBP] +

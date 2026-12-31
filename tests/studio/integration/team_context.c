@@ -97,6 +97,7 @@ static void reset(Fixture *fixture)
         .save = STUDIO_SAVE_LOADED,
         .generation = UINT64_C(0x8000000100000002),
         .managed_team_id = CLUB,
+        .managed_team_name = "New York",
         .date = 20280229,
         .teams = fixture->teams,
         .team_count = TEAM_COUNT,
@@ -183,6 +184,7 @@ static void expect_allowed(Fixture *fixture, int32_t team_id,
     CHECK(reply.identity.organization_id == organization_id);
     CHECK(reply.identity.generation == fixture->snapshot.generation);
     CHECK(reply.identity.date == fixture->snapshot.date);
+    CHECK(strcmp(reply.team_name, "New York") == 0 && reply.league_name[0] != '\0');
 
     reply = ask_roster(&fixture->snapshot, organization_id, team_id, &calls);
     CHECK(reply.code == STUDIO_READONLY_OK && !reply.truncated);

@@ -15,7 +15,7 @@ connection=src/studio/shared/connection
 
 tools/build-studio-host.sh "$tmp/host.dylib" "$(uname -m)" >/dev/null
 clang "${flags[@]}" tests/studio/integration/attach.c -o "$tmp/program"
-clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/client.c -o "$tmp/client"
+clang "${flags[@]}" "$connection"/{readonly,client}.c tests/studio/live/client.c -o "$tmp/client"
 # Only compiled here, so the tools for a real game keep building.
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stale.c -o "$tmp/stale"
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stats.c -o "$tmp/stats"

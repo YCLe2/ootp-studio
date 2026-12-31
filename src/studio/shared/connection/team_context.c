@@ -100,6 +100,11 @@ static bool read_context(void *user, StudioReadonlyContext *out)
     out->identity.organization_id = team->team_id;
     out->identity.team_id = team->team_id;
     out->identity.date = snapshot->date;
+    if (snapshot->managed_team_name != NULL)
+        strlcpy(out->team_name, snapshot->managed_team_name, sizeof out->team_name);
+    const char *league = studio_team_league_name(snapshot, team->league_id);
+    if (league != NULL)
+        strlcpy(out->league_name, league, sizeof out->league_name);
     return true;
 }
 

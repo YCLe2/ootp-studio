@@ -14,6 +14,7 @@ enum {
     REQUEST_HEADER = 12,
     RESPONSE_HEADER = 16,
     IDENTITY_SIZE = 20,
+    STATUS_SIZE = IDENTITY_SIZE + 2 * STUDIO_READONLY_NAME_SIZE,
     ROSTER_PREFIX = IDENTITY_SIZE + 4, /* Identity plus limit or count. */
     ROW_SIZE = STUDIO_READONLY_ROW_SIZE,
     ROW_NAME = 8,
@@ -125,18 +126,17 @@ static bool identity_equal(const StudioReadonlyIdentity *a,
 }
 
 /* Reads the context and yields its identity only for an accepted session. */
-static StudioReadonlyCode read_identity(const StudioReadonlyProvider *provider,
-                                        StudioReadonlyIdentity *out)
+static StudioReadonlyCode read_allowed(const StudioReadonlyProvider *provider,
+                                       StudioReadonlyContext *out)
 {
-    StudioReadonlyContext context = {0};
-    if (!provider->read_context(provider->user, &context))
+    *out = (StudioReadonlyContext){0};
+    if (!provider->read_context(provider->user, out))
         return STUDIO_READONLY_PROVIDER_ERROR;
     if (!studio_eligibility_is_allowed(
-            studio_eligibility_evaluate(&context.eligibility)) ||
-        !identity_valid(&context.identity) ||
-        context.identity.team_id != context.identity.organization_id)
+            studio_eligibility_evaluate(&out->eligibility)) ||
+        !identity_valid(&out->identity) ||
+        out->identity.team_id != out->identity.organization_id)
         return STUDIO_READONLY_DENIED;
-    *out = context.identity;
     return STUDIO_READONLY_OK;
 }
 
@@ -357,7 +357,8 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
 
     const uint32_t command = get16(request + 6);
     const uint8_t *fields = request + REQUEST_HEADER + IDENTITY_SIZE;
-    StudioReadonlyIdentity wanted = {0}, before = {0}, after = {0};
+    StudioReadonlyIdentity wanted = {0}, before = {0};
+    StudioReadonlyContext context;
     StudioReadonlyStatsQuery query = {0};
     uint32_t limit = 0, count = 0;
     if (command != STUDIO_READONLY_STATUS) {
@@ -379,13 +380,19 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
     }
 
     /* Everything above runs before the provider is first called. */
-    code = read_identity(provider, &before);
+    code = read_allowed(provider, &context);
     if (code != STUDIO_READONLY_OK)
         return code;
+    before = context.identity;
     put_identity(payload, &before);
     *payload_size = IDENTITY_SIZE;
-    if (command == STUDIO_READONLY_STATUS)
+    if (command == STUDIO_READONLY_STATUS) {
+        put_name(payload + IDENTITY_SIZE, context.team_name);
+        put_name(payload + IDENTITY_SIZE + STUDIO_READONLY_NAME_SIZE,
+                 context.league_name);
+        *payload_size = STATUS_SIZE;
         return STUDIO_READONLY_OK;
+    }
     if (!identity_equal(&wanted, &before))
         return STUDIO_READONLY_STALE;
     uint32_t stats_size = 0;
@@ -400,10 +407,10 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
 
     /* Two accepted contexts with equal identities also have equal evidence:
      * the policy fixes every field. */
-    code = read_identity(provider, &after);
+    code = read_allowed(provider, &context);
     if (code != STUDIO_READONLY_OK)
         return code;
-    if (!identity_equal(&before, &after))
+    if (!identity_equal(&before, &context.identity))
         return STUDIO_READONLY_STALE;
     if (command == STUDIO_READONLY_STATS) {
         *payload_size = IDENTITY_SIZE + stats_size;
@@ -562,7 +569,7 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
     if (length > sizeof payload || flags > (roster ? FLAG_TRUNCATED : 0u) ||
         (roster  ? length < ROSTER_PREFIX
          : stats ? length < STATS_PREFIX
-                 : length != IDENTITY_SIZE) ||
+                 : length != STATUS_SIZE) ||
         !read_all(fd, payload, length))
         return false;
     reply->identity = get_identity(payload);
@@ -574,7 +581,9 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
                stats_valid(&reply->stats, &request->stats) &&
                identity_equal(&reply->identity, &request->identity);
     if (!roster)
-        return true;
+        return get_name(payload + IDENTITY_SIZE, reply->team_name) &&
+               get_name(payload + IDENTITY_SIZE + STUDIO_READONLY_NAME_SIZE,
+                        reply->league_name);
     reply->count = get32(payload + IDENTITY_SIZE);
     reply->truncated = flags == FLAG_TRUNCATED;
     if (reply->count > STUDIO_READONLY_MAX_ROWS ||

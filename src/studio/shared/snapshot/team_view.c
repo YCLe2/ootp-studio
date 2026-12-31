@@ -6,6 +6,7 @@
 void studio_team_view_clear(StudioTeamView *view)
 {
     view->snapshot = 0;
+    view->team_name[0] = view->league_name[0] = '\0';
     view->roster = (StudioReadonlyReply){0};
     memset(view->selected, 0, sizeof view->selected);
     view->selected_count = 0;
@@ -82,6 +83,9 @@ StudioTeamViewChange studio_team_view_refresh(StudioTeamView *view,
         if (change != STUDIO_TEAM_VIEW_SAME)
             studio_team_view_clear(view);
     }
+    char team_name[STUDIO_READONLY_NAME_SIZE], league_name[STUDIO_READONLY_NAME_SIZE];
+    memcpy(team_name, reply.team_name, sizeof team_name);
+    memcpy(league_name, reply.league_name, sizeof league_name);
     request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
         .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!ask(user, &request, &reply))
@@ -92,6 +96,8 @@ StudioTeamViewChange studio_team_view_refresh(StudioTeamView *view,
         return drop(view, STUDIO_TEAM_VIEW_REFUSED, STUDIO_READONLY_STALE);
 
     view->code = STUDIO_READONLY_OK;
+    memcpy(view->team_name, team_name, sizeof team_name);
+    memcpy(view->league_name, league_name, sizeof league_name);
     if (view->snapshot != 0 &&
         same_roster(&view->roster, &reply))
         return STUDIO_TEAM_VIEW_SAME;

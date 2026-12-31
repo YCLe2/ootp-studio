@@ -1,0 +1,88 @@
+import Foundation
+
+/// Playing time as it is written: plate appearances, or innings for outs.
+enum Playing {
+    static func parse(_ text: String, _ kind: StatKind) -> Int32? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        if kind == .pitching {
+            let outs = studio_compare_parse_innings(text)
+            return outs > 0 && outs <= Int32(STUDIO_COMPARE_MAX_OUTS) ? outs : nil
+        }
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let value = Int32(text), value > 0,
+              value <= Int32(STUDIO_COMPARE_MAX_PA) else { return nil }
+        return value
+    }
+
+    static func innings(_ outs: Int32) -> String { "\(outs / 3).\(outs % 3)" }
+
+    static func text(_ value: Int32, _ kind: StatKind) -> String {
+        kind == .batting ? "\(value)타석"
+            : value % 3 == 0 ? "\(value / 3)이닝" : "\(innings(value))이닝"
+    }
+
+    static func presets(_ kind: StatKind) -> [Int32] {
+        let p = kind == .batting ? studio_compare_batting_presets
+            : studio_compare_pitching_presets
+        return [p.0, p.1, p.2, p.3, p.4].filter { $0 > 0 }
+    }
+}
+
+enum Messages {
+    static func date(_ date: UInt32) -> String {
+        "\(date / 10000)년 \(date / 100 % 100)월 \(date % 100)일"
+    }
+
+    /// Refusals that end by themselves while the same save stays open.
+    static func isPassing(_ code: StudioReadonlyCode) -> Bool {
+        code == STUDIO_READONLY_PROVIDER_ERROR || code == STUDIO_READONLY_STALE
+    }
+
+    static func refusal(_ code: StudioReadonlyCode) -> String {
+        switch code {
+        case STUDIO_READONLY_DENIED:
+            return "이 세이브는 지원하지 않거나 아직 열리지 않았습니다. KBO, 온라인, 퍼펙트 팀, 산하 팀을 직접 맡은 세이브와 확인되지 않은 게임 버전은 읽지 않습니다."
+        case STUDIO_READONLY_PROVIDER_ERROR, STUDIO_READONLY_STALE:
+            return "게임이 자료를 바꾸고 있어 읽지 못했습니다. 자동으로 다시 시도합니다."
+        case STUDIO_READONLY_NOT_ON_TEAM:
+            return "선택한 선수가 담당 구단에 없습니다."
+        case STUDIO_READONLY_TOO_MANY_LINES:
+            return "한 시즌의 기록이 너무 많아 비교하지 않습니다."
+        case STUDIO_READONLY_BAD_VERSION:
+            return "앱과 게임 연결부의 버전이 다릅니다."
+        default:
+            return "게임이 요청을 거부했습니다. (코드 \(code.rawValue))"
+        }
+    }
+
+    static func notice(_ change: Reading.Change) -> String {
+        switch change {
+        case .save: return "세이브를 다시 불러왔거나 다른 세이브로 바뀌어 이전 선택과 결과를 지웠습니다."
+        case .team: return "담당 구단이 바뀌어 이전 선택과 결과를 지웠습니다."
+        case .date: return "게임 날짜가 바뀌어 이전 선택과 결과를 지웠습니다."
+        case .players: return "선택한 선수가 담당 구단을 떠나 선택에서 뺐습니다."
+        case .stats: return "게임의 성적이 바뀌어 이전 결과를 버리고 다시 계산했습니다."
+        }
+    }
+
+    /// Why one side has no numbers, or nothing to scale; nil if all is well.
+    static func state(_ state: StudioRecordState, _ kind: StatKind) -> String? {
+        switch state {
+        case STUDIO_RECORD_OK: return nil
+        case STUDIO_RECORD_NONE:
+            return "이 시즌과 리그의 \(kind.title) 기록이 없습니다."
+        case STUDIO_RECORD_UNUSED:
+            return kind == .batting ? "경기 기록은 있지만 타석이 없어 환산하지 않습니다."
+                : "등판 기록은 있지만 잡은 아웃이 없어 환산하지 않습니다."
+        case STUDIO_RECORD_UNKNOWN_TEAM:
+            return "어느 구단의 기록인지 확인할 수 없는 줄이 있어 비교를 보류합니다."
+        case STUDIO_RECORD_DAMAGED:
+            return "서로 맞지 않는 값이 있는 기록이라 비교를 보류합니다."
+        default: return "기록을 확인할 수 없습니다."
+        }
+    }
+}
+
+extension StatKind {
+    var title: String { self == .batting ? "타격" : "투구" }
+}
