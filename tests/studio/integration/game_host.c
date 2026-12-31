@@ -1,0 +1,502 @@
+/* Offline only: builds the parts of the game's objects the host reads, at the
+ * same positions, in this process. No game or save. */
+#include "studio/shared/connection/game_host.h"
+
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#define CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); \
+            exit(1); \
+        } \
+    } while (0)
+
+enum { TEAMS = 5, LEAGUES = 3, PLAYERS = 8, FIRST_GENERATION = 41 };
+enum { CLUB = 1, FARM = 2, OTHER = 3, KBO_CLUB = 4, GONE = 5 };
+enum { MLB = 203, AAA = 204, KBO = 120 };
+
+/* Only the two globals need to be at their distance from each other. */
+static uint8_t globals[STUDIO_GAME_DATABASE_ADDRESS -
+                       STUDIO_GAME_PT_ACTIVE_ADDRESS + 8];
+static uint8_t database[0x3200], world[0x500], manager[0x100];
+static uint8_t team[TEAMS][0x4500], league[LEAGUES][0x4f00];
+static uint8_t player[PLAYERS][0x100];
+static void *team_table[TEAMS + 1], *league_table[LEAGUES], *player_table[PLAYERS + 1];
+static StudioGameHost host;
+
+static void put(void *base, size_t at, const void *value, size_t size)
+{
+    memcpy((uint8_t *)base + at, value, size);
+}
+static void put32(void *base, size_t at, int32_t v) { put(base, at, &v, 4); }
+static void put_pointer(void *base, size_t at, const void *v) { put(base, at, &v, 8); }
+
+static void set_date(uint8_t *p, int16_t year, uint8_t month, uint8_t day)
+{
+    memcpy(p, &year, 2);
+    p[2] = day;
+    p[3] = month;
+}
+
+static void set_team(int i, int32_t id, int32_t parent, int32_t league_id)
+{
+    put32(team[i], 0x44b8, id);
+    put32(team[i], 0x130, parent);
+    put32(team[i], 0x120, league_id);
+    team_table[i] = team[i];
+}
+
+static void set_league(int i, int32_t id, const char *name, const char *abbreviation)
+{
+    put32(league[i], 0x4e80, id);
+    put_pointer(league[i], 0x48, name);
+    put_pointer(league[i], 0x60, abbreviation);
+    league_table[i] = league[i];
+}
+
+static void set_player(int i, int32_t id, int32_t team_id)
+{
+    put32(player[i], 0xb4, id);
+    put32(player[i], 0x58, team_id);
+    set_date(player[i] + 0x38, 2000, 2, (uint8_t)(20 + i));
+    player_table[i] = player[i];
+}
+
+static void open_save(void)
+{
+    const void *p = database;
+    memcpy(globals + sizeof globals - 8, &p, 8);
+}
+static void close_save(void) { memset(globals + sizeof globals - 8, 0, 8); }
+
+static void reset(void)
+{
+    memset(globals, 0, sizeof globals);
+    memset(database, 0, sizeof database);
+    memset(world, 0, sizeof world);
+    memset(manager, 0, sizeof manager);
+    memset(team, 0, sizeof team);
+    memset(league, 0, sizeof league);
+    memset(player, 0, sizeof player);
+
+    set_team(0, CLUB, 0, MLB);
+    set_team(1, FARM, CLUB, AAA);
+    set_team(2, OTHER, 0, MLB);
+    set_team(3, KBO_CLUB, 0, KBO);
+    set_team(4, GONE, 0, MLB);
+    team[4][0xc88] = 1;
+    team_table[TEAMS] = NULL; /* the game keeps empty places */
+    set_league(0, MLB, "Major League Baseball", "MLB");
+    set_league(1, AAA, "International League", "IL");
+    set_league(2, KBO, "Korean Baseball Organization", "KBO");
+
+    set_player(0, 100, CLUB);
+    set_player(1, 101, FARM);
+    set_player(2, 102, CLUB);
+    player[2][0x40] = 1; /* retired */
+    set_player(3, 103, CLUB);
+    player[3][0x41] = 1; /* free agent */
+    set_player(4, 104, CLUB);
+    player[4][0xb8] = 1; /* deleted */
+    set_player(5, 105, OTHER);
+    set_player(6, 106, CLUB);
+    set_player(7, 107, KBO_CLUB);
+    player_table[PLAYERS] = NULL;
+
+    put_pointer(database, 0x28, player_table);
+    put32(database, 0x34, PLAYERS + 1);
+    put_pointer(database, 0x88, team_table);
+    put32(database, 0x94, TEAMS + 1);
+    put_pointer(database, 0x2e8, world);
+    put_pointer(database, 0x2f0, manager);
+    put_pointer(database, 0x3010, "New Game");
+    put32(database, 0x3148, 1);
+    set_date(world + 0x228, 2026, 3, 18);
+    put_pointer(world, 0x260, league_table);
+    put32(world, 0x26c, LEAGUES);
+    put32(manager, 0x58, CLUB);
+    open_save();
+}
+
+static void start(StudioBuildEvidence build)
+{
+    studio_game_host_stop(&host);
+    studio_game_host_start(&host, build,
+                           (uint64_t)(uintptr_t)globals - STUDIO_GAME_PT_ACTIVE_ADDRESS,
+                           FIRST_GENERATION);
+}
+
+/* One request through the real engine and client. */
+static StudioReadonlyReply ask(StudioReadonlyRequest request)
+{
+    const StudioReadonlyProvider provider = studio_game_host_provider(&host);
+    StudioReadonlyEngine engine;
+    StudioReadonlyReply reply;
+    int fd[2];
+    CHECK(studio_readonly_start(&engine, &provider));
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(studio_readonly_client_send(fd[0], &request));
+    CHECK(studio_readonly_serve(&engine, fd[1]));
+    CHECK(studio_readonly_client_receive(fd[0], &request, &reply));
+    close(fd[0]);
+    close(fd[1]);
+    return reply;
+}
+
+static StudioReadonlyReply status(void)
+{
+    return ask((StudioReadonlyRequest){.command = STUDIO_READONLY_STATUS});
+}
+
+static StudioReadonlyReply roster(StudioReadonlyIdentity identity)
+{
+    return ask((StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256});
+}
+
+static void fresh(void)
+{
+    reset();
+    start(STUDIO_BUILD_CONFIRMED);
+}
+
+/* Denied, and no player table was read on the way. */
+static void expect_status(StudioReadonlyCode code)
+{
+    CHECK(status().code == code);
+    CHECK(host.players == NULL);
+}
+
+static void test_reads(void)
+{
+    fresh();
+    StudioReadonlyReply reply = status();
+    CHECK(reply.code == STUDIO_READONLY_OK);
+    CHECK(reply.identity.team_id == CLUB && reply.identity.organization_id == CLUB);
+    CHECK(reply.identity.date == 20260318);
+    CHECK(host.players == NULL);
+    reply = roster(reply.identity);
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+    CHECK(reply.players[0].player_id == 100 && reply.players[0].birth_date == 20000220);
+    CHECK(reply.players[1].player_id == 106 && reply.players[1].birth_date == 20000226);
+
+    put32(manager, 0x58, FARM); /* the affiliate is managed directly */
+    reply = status();
+    CHECK(reply.code == STUDIO_READONLY_OK);
+    CHECK(reply.identity.team_id == FARM && reply.identity.organization_id == CLUB);
+    reply = roster(reply.identity);
+    CHECK(reply.count == 1 && reply.players[0].player_id == 101);
+
+    static const int modes[] = {1, 2, 5};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        fresh();
+        put32(database, 0x3148, modes[i]);
+        expect_status(STUDIO_READONLY_OK);
+    }
+}
+
+static void test_denied(void)
+{
+    fresh();
+    put32(manager, 0x58, KBO_CLUB);
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    put_pointer(league[2], 0x48, "Seoul League"); /* renamed KBO */
+    put_pointer(league[2], 0x60, "SL");
+    put32(manager, 0x58, KBO_CLUB);
+    expect_status(STUDIO_READONLY_OK);
+    put_pointer(league[2], 0xf0, "Korean Baseball Organization");
+    expect_status(STUDIO_READONLY_DENIED);
+
+    /* Hex runs, as the game stores Korean text: 한국프로야구, then 한국리그. */
+    fresh();
+    put_pointer(league[0], 0x48, "\1,d55c,ad6d,d504,b85c,c57c,ad6c\1");
+    expect_status(STUDIO_READONLY_DENIED);
+    put_pointer(league[0], 0x48, "\1,d55c,ad6d,b9ac,adf8\1");
+    expect_status(STUDIO_READONLY_OK);
+    CHECK(strcmp(host.leagues[0].name, "한국리그") == 0);
+
+    fresh();
+    put32(manager, 0x58, 0); /* no team */
+    expect_status(STUDIO_READONLY_DENIED);
+    put32(manager, 0x58, GONE);
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    league[0][0x39] = 1; /* deleted league */
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    put_pointer(league[0], 0x48, NULL); /* no name */
+    expect_status(STUDIO_READONLY_DENIED);
+
+    fresh();
+    globals[0] = 1; /* Perfect Team */
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    world[0x414] = 1;
+    expect_status(STUDIO_READONLY_DENIED);
+    static const int modes[] = {0, 3, 4, 6, -1};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        fresh();
+        put32(database, 0x3148, modes[i]);
+        expect_status(STUDIO_READONLY_DENIED);
+    }
+
+    fresh();
+    close_save();
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    put_pointer(database, 0x2e8, NULL); /* still loading */
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    put_pointer(database, 0x2f0, NULL);
+    expect_status(STUDIO_READONLY_DENIED);
+    fresh();
+    put_pointer(database, 0x3010, "");
+    expect_status(STUDIO_READONLY_DENIED);
+}
+
+/* An unknown build is refused before any address is followed. */
+static void test_build(void)
+{
+    /* Puts both globals in page zero, which is never mapped. */
+    const uint64_t unreadable = 8 - STUDIO_GAME_PT_ACTIVE_ADDRESS;
+    static const StudioBuildEvidence builds[] = {STUDIO_BUILD_UNKNOWN,
+                                                 STUDIO_BUILD_UNSUPPORTED};
+    for (size_t i = 0; i < 2; i++) {
+        reset();
+        start(builds[i]);
+        host.slide = unreadable; /* would be an error if it were read */
+        expect_status(STUDIO_READONLY_DENIED);
+    }
+    reset();
+    start(STUDIO_BUILD_CONFIRMED);
+    host.slide = unreadable;
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+}
+
+static void test_generation(void)
+{
+    fresh();
+    const StudioReadonlyIdentity first = status().identity;
+    CHECK(first.generation == FIRST_GENERATION + 1);
+    CHECK(status().identity.generation == first.generation);
+    CHECK(roster(first).code == STUDIO_READONLY_OK);
+
+    /* The same save opened again, at the same addresses, after a close. */
+    close_save();
+    expect_status(STUDIO_READONLY_DENIED);
+    open_save();
+    CHECK(roster(first).code == STUDIO_READONLY_STALE);
+    const StudioReadonlyIdentity second = status().identity;
+    CHECK(second.generation > first.generation);
+
+    /* An online save or a failed read in between ends it too. */
+    world[0x414] = 1;
+    expect_status(STUDIO_READONLY_DENIED);
+    world[0x414] = 0;
+    const StudioReadonlyIdentity third = status().identity;
+    CHECK(third.generation > second.generation);
+    put_pointer(database, 0x88, (void *)8);
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    put_pointer(database, 0x88, team_table);
+    const StudioReadonlyIdentity fourth = status().identity;
+    CHECK(fourth.generation > third.generation);
+
+    /* Objects that moved mean another load, even if no close was seen. */
+    static uint8_t moved[sizeof league[1]];
+    memcpy(moved, league[1], sizeof moved);
+    league_table[1] = moved;
+    CHECK(roster(fourth).code == STUDIO_READONLY_STALE);
+    CHECK(status().identity.generation > fourth.generation);
+
+    /* A new day keeps the generation but not the identity. */
+    fresh();
+    const StudioReadonlyIdentity today = status().identity;
+    world[0x22a]++;
+    CHECK(status().identity.generation == today.generation);
+    CHECK(roster(today).code == STUDIO_READONLY_STALE);
+
+    /* Zero is never a generation. */
+    reset();
+    start(STUDIO_BUILD_CONFIRMED);
+    host.generation = UINT64_MAX;
+    CHECK(status().identity.generation == 1);
+}
+
+static void test_bad_memory(void)
+{
+    static const size_t fields[] = {0x28, 0x88, 0x2e8, 0x2f0, 0x3010};
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+        fresh();
+        const StudioReadonlyIdentity identity = status().identity;
+        put_pointer(database, fields[i], (void *)8);
+        CHECK(roster(identity).code == STUDIO_READONLY_PROVIDER_ERROR);
+        CHECK(roster(identity).count == 0);
+    }
+    fresh();
+    team_table[2] = (void *)8;
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    fresh();
+    league_table[1] = (void *)8;
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    fresh();
+    put_pointer(league[1], 0x48, (void *)8);
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    fresh();
+    const StudioReadonlyIdentity identity = status().identity;
+    player_table[6] = (void *)8;
+    CHECK(roster(identity).code == STUDIO_READONLY_PROVIDER_ERROR);
+
+    static const int32_t counts[] = {0, -1, INT32_MAX};
+    for (size_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
+        fresh();
+        put32(database, 0x94, counts[i]);
+        expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+        fresh();
+        put32(world, 0x26c, counts[i]);
+        expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+        fresh();
+        const StudioReadonlyIdentity valid = status().identity;
+        put32(database, 0x34, counts[i]);
+        CHECK(roster(valid).code == STUDIO_READONLY_PROVIDER_ERROR);
+    }
+
+    fresh();
+    set_date(world + 0x228, -1, 1, 1);
+    expect_status(STUDIO_READONLY_DENIED);
+}
+
+static void test_names(void)
+{
+    static char endless[2048];
+    mach_vm_address_t pages = 0;
+    const mach_vm_size_t page = vm_page_size;
+
+    fresh();
+    memset(endless, 'A', sizeof endless - 1);
+    put_pointer(league[1], 0x48, endless);
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    endless[600] = '\0'; /* cut to the buffer */
+    expect_status(STUDIO_READONLY_OK);
+    CHECK(strlen(host.leagues[1].name) == STUDIO_GAME_NAME_SIZE - 1);
+
+    /* A name that ends on the last byte before an unmapped page. */
+    CHECK(mach_vm_allocate(mach_task_self(), &pages, 2 * page,
+                           VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
+    CHECK(mach_vm_deallocate(mach_task_self(), pages + page, page) == KERN_SUCCESS);
+    char *name = (char *)(uintptr_t)(pages + page - 4);
+    memcpy(name, "MLB", 4);
+    put_pointer(league[0], 0x48, name);
+    expect_status(STUDIO_READONLY_OK);
+    CHECK(strcmp(host.leagues[0].name, "MLB") == 0);
+    name[3] = '!'; /* runs into it */
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
+    CHECK(mach_vm_deallocate(mach_task_self(), pages, page) == KERN_SUCCESS);
+
+    static const struct { const char *raw, *text; } cases[] = {
+        {"Liga \xc9lite", "Liga Élite"},
+        {"\1,1f600\1!", "😀!"},
+        {"A\1,d800,0,ffffffffff\1B", "A\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd" "B"},
+        {"A\1,c0", "AÀ"}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        fresh();
+        put_pointer(league[1], 0x48, cases[i].raw);
+        expect_status(STUDIO_READONLY_OK);
+        CHECK(strcmp(host.leagues[1].name, cases[i].text) == 0);
+    }
+}
+
+static atomic_bool stop_changes;
+
+/* Moves the birth date of the first and then of the last player on by one day, so
+ * the first is never behind and at most one day ahead. Rests now and then. */
+static void *change_players(void *user)
+{
+    (void)user;
+    for (uint32_t step = 0; !atomic_load(&stop_changes); step++) {
+        const uint32_t day = step % 25000;
+        const uint32_t date = (1920 + day / 336) |
+                              (day % 28 + 1) << 16 | (day / 28 % 12 + 1) << 24;
+        atomic_store((_Atomic uint32_t *)(void *)(player[0] + 0x38), date);
+        for (volatile int i = 0; i < 300; i++)
+            continue;
+        atomic_store((_Atomic uint32_t *)(void *)(player[6] + 0x38), date);
+        if (step % 64 == 0)
+            usleep(200);
+    }
+    return NULL;
+}
+
+static int day_of(uint32_t date)
+{
+    return (int)((date / 10000 - 1920) * 336 + (date / 100 % 100 - 1) * 28 +
+                 date % 100 - 1);
+}
+
+static void test_other_thread(void)
+{
+    pthread_t thread;
+    int accepted = 0;
+    fresh();
+    const StudioReadonlyIdentity identity = status().identity;
+    atomic_store(&stop_changes, false);
+    CHECK(pthread_create(&thread, NULL, change_players, NULL) == 0);
+    for (int i = 0; i < 4000; i++) {
+        const StudioReadonlyReply reply = roster(identity);
+        if (reply.code == STUDIO_READONLY_PROVIDER_ERROR)
+            continue; /* never held still: refused, not guessed */
+        CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 2);
+        const int ahead = day_of(reply.players[0].birth_date) -
+                          day_of(reply.players[1].birth_date);
+        if (reply.players[1].birth_date == 20000226)
+            continue; /* before the first change */
+        CHECK(ahead == 0 || ahead == 1 || ahead == -24999);
+        accepted++;
+    }
+    atomic_store(&stop_changes, true);
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(accepted > 0);
+}
+
+/* The host must leave everything it reads as it was. */
+static void test_unchanged(void)
+{
+    static uint8_t before[sizeof database + sizeof world + sizeof manager +
+                          sizeof team + sizeof league + sizeof player];
+    static uint8_t after[sizeof before];
+    uint8_t *const copies[] = {before, after};
+    fresh();
+    for (int i = 0; i < 2; i++) {
+        uint8_t *p = copies[i];
+#define KEEP(object) (memcpy(p, object, sizeof object), p += sizeof object)
+        KEEP(database); KEEP(world); KEEP(manager); KEEP(team); KEEP(league);
+        KEEP(player);
+#undef KEEP
+        CHECK(roster(status().identity).code == STUDIO_READONLY_OK);
+    }
+    CHECK(memcmp(before, after, sizeof before) == 0);
+}
+
+int main(void)
+{
+    test_reads();
+    test_denied();
+    test_build();
+    test_generation();
+    test_bad_memory();
+    test_names();
+    test_other_thread();
+    test_unchanged();
+    studio_game_host_stop(&host);
+    puts("studio game host: ok");
+    return 0;
+}

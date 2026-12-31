@@ -6,10 +6,11 @@ KBO를 제외한 리그의 구단과 그 산하 팀을 직접 운영하는 사�
 
 ## 개발 상태
 
-2단계 개발 중입니다. [조회 전용 서버](plan/02-pipeline/readonly.txt)와 담당 팀·리그 확인을 모의 입력으로 검증했습니다. 실제 게임 연결은 아직 지원하지 않습니다. 기존 엔진과 설치 도구는 참조용으로 포함되어 있습니다. 현재 main은 개발 기준본이며 설치용 릴리스가 아닙니다.
+2단계 개발 중입니다. [조회 전용 서버](plan/02-pipeline/readonly.txt), 담당 팀·리그 확인, [게임 연결부](plan/02-pipeline/game-host.txt)를 검증했습니다. 격리한 실제 게임에서는 본구단과 산하 팀까지 확인했고, KBO 차단은 모의 입력으로만 확인했습니다. 기존 엔진과 설치 도구는 참조용으로 포함되어 있습니다. 현재 main은 개발 기준본이며 설치용 릴리스가 아닙니다.
 
 - [제품 범위](plan/01-scope/product.txt)와 [폴더 안내](START.txt)
 - [1단계 조사](plan/01-scope/phase1.txt)와 [통신 함수 분류](src/studio/shared/connection/calls.csv)
+- [작업 기록](reviews/worklog.md)
 - [협업 절차](AGENTS.md)와 [Claude 작업 지침](CLAUDE.md)
 
 ## 로컬 검사

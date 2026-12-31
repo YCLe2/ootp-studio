@@ -9,9 +9,8 @@
 /*
  * Adapts a trusted host snapshot to StudioReadonlyProvider.
  *
- * OPEN DEPENDENCY: nothing here reads the game. The host must supply the
- * snapshot, and it does not exist yet. Leave unconfirmed fields zero; requests
- * are then denied.
+ * Nothing here reads the game; game_host.h supplies the snapshot. Unconfirmed
+ * fields stay zero, and requests are then denied.
  */
 enum {
     STUDIO_TEAM_MAX_TEAMS = 16384,
@@ -33,6 +32,7 @@ typedef struct {
     int32_t league_id;
     const char *name;
     const char *abbreviation;
+    const char *original_name; /* Optional: the name before it was changed. */
 } StudioLeagueRow;
 
 /*
@@ -67,8 +67,9 @@ typedef struct {
  * row and positive team and league IDs, and the club's league exactly one row
  * with a name. Unrelated rows are not validated.
  *
- * The KBO is recognised by name or abbreviation, including names that continue
- * after it, such as a KBO second-team league. A renamed KBO is not recognised.
+ * The KBO is recognised by name, abbreviation or original name, including names
+ * that continue after it, such as a KBO second-team league. A KBO with all three
+ * changed is not recognised.
  *
  * next_player returns raw rows of every team. Use the provider only through
  * studio_readonly_handle or studio_readonly_serve, which check eligibility
