@@ -213,13 +213,13 @@ static void test_allowed(void)
         reset(&fixture);
         fixture.snapshot.date = dates[i]; /* the date never decides */
         expect_allowed(&fixture, CLUB, CLUB);
-        expect_allowed(&fixture, AAA, CLUB);
-        expect_allowed(&fixture, AA, CLUB);
-        expect_allowed(&fixture, ROOKIE, CLUB);
-        expect_allowed(&fixture, OTHER_AAA, OTHER_CLUB);
+        expect_team_denied(&fixture, AAA);
+        expect_team_denied(&fixture, AA);
+        expect_team_denied(&fixture, ROOKIE);
+        expect_team_denied(&fixture, OTHER_AAA);
         /* Leagues outside MLB are supported on the same terms. */
         expect_allowed(&fixture, INDEPENDENT, INDEPENDENT);
-        expect_allowed(&fixture, INDEPENDENT_FARM, INDEPENDENT);
+        expect_team_denied(&fixture, INDEPENDENT_FARM);
     }
 }
 
@@ -337,38 +337,28 @@ static void test_unavailable(void)
     expect_denied(snapshot);
 }
 
+/* An affiliate is refused whatever its parent looks like; a club needs one row. */
 static void test_hierarchy(void)
 {
+    static const int32_t parents[] = {CLUB, 999, -CLUB, AAA, KBO_CLUB};
     Fixture fixture;
 
+    for (size_t i = 0; i < sizeof parents / sizeof parents[0]; i++) {
+        reset(&fixture);
+        fixture.teams[AAA_ROW].parent_id = parents[i];
+        expect_team_denied(&fixture, AAA);
+        expect_allowed(&fixture, CLUB, CLUB); /* unrelated rows do not matter */
+    }
     reset(&fixture);
-    fixture.teams[AAA_ROW].parent_id = 999; /* missing parent */
-    expect_team_denied(&fixture, AAA);
-    fixture.teams[AAA_ROW].parent_id = -CLUB;
-    expect_team_denied(&fixture, AAA);
-    fixture.teams[AAA_ROW].parent_id = AAA; /* own parent */
-    expect_team_denied(&fixture, AAA);
-    expect_allowed(&fixture, AA, CLUB); /* unrelated rows do not matter */
-
-    reset(&fixture);
-    fixture.teams[AA_ROW].parent_id = ROOKIE; /* AA and rookie form a cycle */
-    expect_team_denied(&fixture, AA);
-    expect_team_denied(&fixture, ROOKIE);
-
-    reset(&fixture);
-    fixture.teams[AAA_ROW].league_id = 0;
-    expect_team_denied(&fixture, AAA);
+    fixture.teams[CLUB_ROW].league_id = 0;
+    expect_team_denied(&fixture, CLUB);
 
     reset(&fixture);
     fixture.teams[INDEPENDENT_ROW] = fixture.teams[CLUB_ROW]; /* duplicate */
     expect_team_denied(&fixture, CLUB);
-    expect_team_denied(&fixture, AAA);
     expect_allowed(&fixture, OTHER_CLUB, OTHER_CLUB);
-
-    reset(&fixture);
-    fixture.teams[INDEPENDENT_ROW] =
-        (StudioTeamRow){AAA, OTHER_CLUB, AAA_LEAGUE}; /* conflicting parent */
-    expect_team_denied(&fixture, AAA);
+    fixture.teams[INDEPENDENT_ROW].parent_id = OTHER_CLUB; /* and conflicting */
+    expect_team_denied(&fixture, CLUB);
 }
 
 static void test_limits(void)
@@ -379,18 +369,13 @@ static void test_limits(void)
     StudioReadonlyReply reply;
     unsigned calls;
 
-    /* Team i + 1 has parent i; team 1 is the club. */
     reset(&fixture);
-    for (int32_t i = 0; i <= STUDIO_TEAM_MAX_CHAIN; i++)
-        teams[i] = (StudioTeamRow){i + 1, i, i == 0 ? MLB : AAA_LEAGUE};
+    teams[STUDIO_TEAM_MAX_TEAMS - 1] = world_teams[CLUB_ROW];
     fixture.snapshot.teams = teams;
     fixture.snapshot.team_count = STUDIO_TEAM_MAX_TEAMS;
-    fixture.snapshot.managed_team_id = STUDIO_TEAM_MAX_CHAIN;
-    reply = ask_status(&fixture.snapshot);
-    CHECK(reply.code == STUDIO_READONLY_OK && reply.identity.organization_id == 1);
-    expect_team_denied(&fixture, STUDIO_TEAM_MAX_CHAIN + 1);
+    expect_allowed(&fixture, CLUB, CLUB);
     fixture.snapshot.team_count++;
-    expect_team_denied(&fixture, 1);
+    expect_team_denied(&fixture, CLUB);
 
     /* The largest player table fits the engine's scan limit. */
     reset(&fixture);

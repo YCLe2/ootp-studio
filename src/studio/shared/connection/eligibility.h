@@ -6,7 +6,8 @@
 
 /*
  * Single-player eligibility policy, shared by Assistant and Editor. Every
- * league is supported except the KBO. How the save was started does not matter.
+ * league is supported except the KBO, and only clubs: a save that manages an
+ * affiliate is refused. How the save was started does not matter.
  *
  * Callers supply evidence, never guesses: leave a field UNKNOWN (zero) unless
  * it was positively confirmed. Eligibility is only a precondition; it never
@@ -31,7 +32,7 @@ typedef enum {
     STUDIO_SAVE_NOT_LOADED
 } StudioSaveEvidence;
 
-/* The team managed in this session: a club without a parent, or its affiliate. */
+/* The team managed in this session. An affiliate has a parent team; a club has none. */
 typedef enum {
     STUDIO_TEAM_UNKNOWN = 0,
     STUDIO_TEAM_CLUB,
@@ -39,10 +40,8 @@ typedef enum {
     STUDIO_TEAM_INVALID
 } StudioTeamEvidence;
 
-/*
- * The league of the managed club, or of the club above a managed affiliate.
- * UNKNOWN means it could not be read, so the KBO was not ruled out.
- */
+/* The league of the managed club. UNKNOWN means it could not be read, so the KBO
+ * was not ruled out. */
 typedef enum {
     STUDIO_LEAGUE_UNKNOWN = 0,
     STUDIO_LEAGUE_SUPPORTED,
@@ -80,8 +79,7 @@ studio_eligibility_evaluate(const StudioEligibilityInput *input)
         return STUDIO_ELIGIBILITY_DENIED_SESSION;
     if (input->save != STUDIO_SAVE_LOADED)
         return STUDIO_ELIGIBILITY_DENIED_SAVE;
-    if (input->team != STUDIO_TEAM_CLUB &&
-        input->team != STUDIO_TEAM_AFFILIATE)
+    if (input->team != STUDIO_TEAM_CLUB)
         return STUDIO_ELIGIBILITY_DENIED_TEAM;
     if (input->league != STUDIO_LEAGUE_SUPPORTED)
         return STUDIO_ELIGIBILITY_DENIED_LEAGUE;

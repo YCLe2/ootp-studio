@@ -243,12 +243,14 @@ static void test_reads(void)
     CHECK(reply.players[0].player_id == 100 && reply.players[0].birth_date == 20000220);
     CHECK(reply.players[1].player_id == 106 && reply.players[1].birth_date == 20000226);
 
+    const StudioReadonlyIdentity club = reply.identity;
     put32(manager, 0x58, FARM); /* the affiliate is managed directly */
-    reply = status();
-    CHECK(reply.code == STUDIO_READONLY_OK);
-    CHECK(reply.identity.team_id == FARM && reply.identity.organization_id == CLUB);
-    reply = roster(reply.identity);
-    CHECK(reply.count == 1 && reply.players[0].player_id == 101);
+    CHECK(roster(club).code == STUDIO_READONLY_DENIED);
+    expect_status(STUDIO_READONLY_DENIED);
+    put32(manager, 0x58, OTHER); /* another club */
+    CHECK(roster(club).code == STUDIO_READONLY_STALE);
+    reply = roster(status().identity);
+    CHECK(reply.count == 1 && reply.players[0].player_id == 105);
 
     static const int modes[] = {1, 2, 5};
     for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {

@@ -190,10 +190,9 @@ static void test_normal(void)
     CHECK(mock.context_calls == 2 && mock.player_calls == mock.player_count + 1);
 
     set_affiliate(&mock.context);
-    CHECK(ask_status(&mock).identity.team_id == AFFILIATE);
-    reply = ask(&mock, roster_for(&mock, 10));
-    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 1);
-    CHECK(reply.players[0].player_id == 201 && reply.identity.organization_id == ORG);
+    CHECK(ask_status(&mock).code == STUDIO_READONLY_DENIED);
+    CHECK(ask(&mock, roster_for(&mock, 10)).code == STUDIO_READONLY_DENIED);
+    CHECK(mock.player_calls == 0);
 }
 
 static void test_limits(void)
@@ -346,6 +345,9 @@ static void test_changes(void)
     expect_roster(mock, STUDIO_READONLY_STALE);
     mock = base;
     set_affiliate(&mock.later);
+    expect_roster(mock, STUDIO_READONLY_DENIED);
+    mock = base;
+    mock.later.identity.organization_id = mock.later.identity.team_id = 20;
     expect_roster(mock, STUDIO_READONLY_STALE);
     mock = base;
     mock.later.identity.generation++;
