@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+case "$2" in
+  https://github.com/YCLe2/ootp-studio.git|https://github.com/YCLe2/ootp-studio|git@github.com:YCLe2/ootp-studio.git) ;;
+  *) echo 'OOTP Studio 이외의 원격으로 푸시할 수 없습니다.' >&2; exit 1 ;;
+esac
+while read -r local_ref local_oid remote_ref remote_oid; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/develop)
+      echo 'main과 develop 변경은 GitHub PR에서 병합하세요.' >&2
+      exit 1 ;;
+  esac
+done
