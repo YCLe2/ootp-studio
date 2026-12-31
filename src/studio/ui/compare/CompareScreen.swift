@@ -284,8 +284,7 @@ struct Note: View {
 struct Limits: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("환산 성적은 실제 성적을 같은 출전량으로 늘리거나 줄인 값이며 예측이 아닙니다. 우위는 이 기록에서 값이 더 나은 쪽이라는 뜻입니다.")
-            Text("게임이 진행 중이면 값이 서로 다른 시점의 것일 수 있습니다. 날짜 진행이 끝난 뒤 확인하세요. 구장과 리그 수준은 보정하지 않습니다.")
+            ForEach(Messages.limits, id: \.self) { Text($0) }
         }
         .font(.callout).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)

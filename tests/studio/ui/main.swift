@@ -73,6 +73,9 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     model.search = "없는 선수"
     check(model.found.isEmpty)
     check(!game_was_asked_on_main_thread())
+    for limit in ["예측이 아닙니다", "진행 중", "되돌아온 값", "다시 불러온"] {
+        check(Messages.limits.contains { $0.contains(limit) }, limit)
+    }
 }
 
 @MainActor func testNumbers() {

@@ -1037,6 +1037,57 @@ static void test_stats_change(void)
           STUDIO_READONLY_OK);
 }
 
+typedef struct { size_t at, size; } Range;
+
+/* Turns over every byte outside the ranges; returns how many. */
+static size_t disturb(uint8_t *object, size_t size, const Range *used, size_t count)
+{
+    size_t changed = 0;
+    for (size_t at = 0; at < size; at++) {
+        bool is_used = false;
+        for (size_t i = 0; i < count; i++)
+            is_used |= at >= used[i].at && at < used[i].at + used[i].size;
+        if (!is_used) {
+            object[at] ^= 0xff;
+            changed++;
+        }
+    }
+    return changed;
+}
+
+/* A04: ratings and all else in a player or a season line that is not used make no
+ * difference to the replies. It does not show what is touched: the host copies some
+ * unused bytes along with those between which they lie. */
+static void test_hidden_values(void)
+{
+    static const Range of_player[] = {
+        {0x08, 16}, {0x38, 4}, {0x40, 2}, {0x58, 4}, {0xb4, 4}, {0xb8, 1}, {0xcb0, 1},
+        {0x1348, 8}, {0x1354, 4}, {0x1448, 8}, {0x1454, 4}};
+    static const Range of_batting[] = {
+        {0x20, 2}, {0x24, 4}, {0x2c, 4}, {0x30, 2}, {0x34, 8}, {0x42, 2}, {0x46, 2},
+        {0x4a, 3}, {0x51, 2}};
+    static const Range of_pitching[] = {
+        {0x20, 2}, {0x24, 4}, {0x2c, 4}, {0x30, 2}, {0x34, 2}, {0x3a, 2}, {0x3c, 2},
+        {0x42, 2}, {0x46, 2}, {0x4e, 3}, {0x59, 1}, {0x5e, 1}};
+#define DISTURB(object, used) \
+    disturb(object, sizeof object, used, sizeof used / sizeof used[0])
+    fresh_stats();
+    const StudioReadonlyIdentity id = status().identity;
+    const StudioReadonlyReply lines = stats(100, 106, 1), names = roster(id);
+    CHECK(lines.code == STUDIO_READONLY_OK && names.code == STUDIO_READONLY_OK);
+    CHECK(DISTURB(player[0], of_player) > sizeof player[0] - 100);
+    CHECK(DISTURB(player[6], of_player) > sizeof player[6] - 100);
+    CHECK(DISTURB(batting[0], of_batting) > 0 && DISTURB(pitching[0], of_pitching) > 0);
+#undef DISTURB
+    StudioReadonlyReply again = stats(100, 106, 1);
+    CHECK(memcmp(&lines, &again, sizeof lines) == 0);
+    again = roster(id);
+    CHECK(memcmp(&names, &again, sizeof names) == 0);
+    player[0][0xcb0] = 2; /* what is used does show */
+    again = stats(100, 106, 1);
+    CHECK(memcmp(&lines, &again, sizeof lines) != 0);
+}
+
 static void test_stats_unchanged(void)
 {
     static uint8_t before[sizeof player + sizeof batting + sizeof pitching];
@@ -1089,6 +1140,7 @@ int main(void)
     test_unchanged();
     test_stats();
     test_stats_change();
+    test_hidden_values();
     test_stats_unchanged();
     studio_game_host_stop(&host);
     puts("studio game host: ok");
