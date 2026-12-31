@@ -13,7 +13,8 @@
  * and never writes. Copies go through the kernel, so a stale pointer fails the
  * request instead of crashing the game.
  *
- * Positions were confirmed statically in the build below, not in a running game.
+ * Positions were found statically in the build below and compared with what an
+ * isolated copy of the game showed and exported (reviews/worklog.md).
  * Any other build is unsupported and none of its memory is read.
  */
 #define STUDIO_GAME_BUILD_UUID "1D19E507-8085-3C1A-8DFD-CAD4CED4F88E"
@@ -57,10 +58,11 @@ void studio_game_host_stop(StudioGameHost *host);
  *
  * The game changes its data on a thread of its own and on workers, not on the main
  * thread, and offers no lock to a reader. So every table is copied twice and used
- * only if both copies are equal: then all its values were in memory together
- * between the two. After a few unequal attempts the request fails. This does not
- * tell whether the game was halfway through a task at that moment, such as a day
- * being simulated.
+ * only if both copies are equal. After a few unequal attempts the request fails.
+ * This rejects most changes during a copy but does not prove one point in time: a
+ * value that changed and changed back between its two reads is not seen (ABA). Nor
+ * does it tell whether the game was halfway through a task, such as a day being
+ * simulated. Good enough to show data, not to base a write on.
  *
  * The generation changes when the save is closed or cannot be read, or when the
  * database, manager, team or league objects move. A new team or league also changes
