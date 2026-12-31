@@ -7,6 +7,11 @@ case "${1:-}" in
     ""|--full) ;;
     *) echo "usage: bash tests/check-offline.sh [--full]" >&2; exit 2 ;;
 esac
+# Together with the rest; its output comes first below.
+ui_out=$(mktemp)
+tests/studio/ui/check.sh > "$ui_out" 2>&1 &
+ui=$!
+trap 'kill "$ui" 2>/dev/null || true; rm -f "$ui_out"' EXIT
 (
     studio_tmp=$(mktemp -d)
     trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view" "$studio_tmp/stats_view" "$studio_tmp/compare"; rmdir "$studio_tmp"' EXIT
@@ -27,6 +32,8 @@ esac
     clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/snapshot/stats_view.c src/studio/assistant/players/compare.c src/evaluation/grades.c tests/studio/assistant/compare.c -o "$studio_tmp/compare"
     "$studio_tmp/compare"
 )
+wait "$ui" || { cat "$ui_out" >&2; exit 1; }
+cat "$ui_out"
 tests/studio/integration/attach.sh
 tests/run-regressions.sh
 python3 tests/live/check-events.py

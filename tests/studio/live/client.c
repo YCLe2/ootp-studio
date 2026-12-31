@@ -3,33 +3,9 @@
  * IDs and dates only. Usage: client /absolute/path/to/socket
  * Exit status: 0 allowed, 1 refused, 2 no connection.
  */
-#include "studio/shared/connection/readonly.h"
+#include "studio/shared/connection/client.h"
 
 #include <stdio.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/un.h>
-#include <unistd.h>
-
-static bool ask(const char *path, const StudioReadonlyRequest *request,
-                StudioReadonlyReply *reply)
-{
-    struct sockaddr_un address = {.sun_family = AF_UNIX};
-    const struct timeval timeout = {30, 0}; /* the game may be busy */
-    if (strlcpy(address.sun_path, path, sizeof address.sun_path) >=
-        sizeof address.sun_path)
-        return false;
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0)
-        return false;
-    bool ok = connect(fd, (const struct sockaddr *)&address, sizeof address) == 0 &&
-              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0 &&
-              studio_readonly_client_send(fd, request) &&
-              studio_readonly_client_receive(fd, request, reply);
-    close(fd);
-    return ok;
-}
 
 int main(int argc, char **argv)
 {
@@ -39,7 +15,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s /absolute/path/to/socket\n", argv[0]);
         return 2;
     }
-    if (!ask(argv[1], &request, &reply)) {
+    if (!studio_client_ask(argv[1], &request, &reply)) {
         puts("no connection");
         return 2;
     }
@@ -50,7 +26,7 @@ int main(int argc, char **argv)
            (int)reply.identity.team_id, (unsigned)reply.identity.date);
     request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
         .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
-    if (!ask(argv[1], &request, &reply)) {
+    if (!studio_client_ask(argv[1], &request, &reply)) {
         puts("no connection");
         return 2;
     }

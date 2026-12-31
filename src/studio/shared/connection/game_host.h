@@ -68,6 +68,7 @@ typedef struct {
     StudioTeamRow *teams;
     StudioLeagueRow *leagues;
     StudioGameLeagueNames *names;
+    char team_name[STUDIO_READONLY_NAME_SIZE];
     StudioReadonlyPlayer *players;
     StudioGamePlayerNames *player_names;
 } StudioGameHost;

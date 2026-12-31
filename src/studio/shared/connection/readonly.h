@@ -27,7 +27,7 @@
  *     STATS   identity, seasons_back:u32 count:u32 player_id:u32[2]; the second
  *             ID is zero if the count is 1
  *   response  "OSRP" version:u16 command:u16 code:u16 flags:u16 length:u32
- *     STATUS  identity
+ *     STATUS  identity, team_name:64 league_name:64
  *     ROSTER  identity, count:u32, count * row
  *     STATS   identity, league_id:u32 current_season:u32 season:u32 players:u32
  *             lines:u32, players * player, lines * line
@@ -45,7 +45,7 @@
  * they exist, so that they are not taken for an empty record.
  */
 enum {
-    STUDIO_READONLY_VERSION = 3, /* 1 had no names, 2 no stats */
+    STUDIO_READONLY_VERSION = 4, /* 1 had no names, 2 no stats, 3 no team name */
     STUDIO_READONLY_MAX_ROWS = 256,
     STUDIO_READONLY_NAME_SIZE = 64,
     STUDIO_READONLY_ROW_SIZE = 8 + 2 * STUDIO_READONLY_NAME_SIZE,
@@ -97,6 +97,9 @@ typedef struct {
 typedef struct {
     StudioEligibilityInput eligibility;
     StudioReadonlyIdentity identity;
+    /* Of the managed team and its league, to be shown. Empty: unavailable. */
+    char team_name[STUDIO_READONLY_NAME_SIZE];
+    char league_name[STUDIO_READONLY_NAME_SIZE];
 } StudioReadonlyContext;
 
 typedef struct {
@@ -224,6 +227,8 @@ typedef struct {
 typedef struct {
     StudioReadonlyCode code;
     StudioReadonlyIdentity identity;
+    char team_name[STUDIO_READONLY_NAME_SIZE]; /* Status only, as the next. */
+    char league_name[STUDIO_READONLY_NAME_SIZE];
     bool truncated;
     uint32_t count;
     struct {
@@ -241,5 +246,9 @@ typedef struct {
 bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request);
 bool studio_readonly_client_receive(int fd, const StudioReadonlyRequest *request,
                                     StudioReadonlyReply *reply);
+/* The same, but all of it by a time of CLOCK_UPTIME_RAW in nanoseconds. A socket's own
+ * timeout starts again with every piece that arrives. Zero: no such limit. */
+bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *request,
+                                       StudioReadonlyReply *reply, uint64_t deadline);
 
 #endif

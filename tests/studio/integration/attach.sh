@@ -15,7 +15,7 @@ connection=src/studio/shared/connection
 
 tools/build-studio-host.sh "$tmp/host.dylib" "$(uname -m)" >/dev/null
 clang "${flags[@]}" tests/studio/integration/attach.c -o "$tmp/program"
-clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/client.c -o "$tmp/client"
+clang "${flags[@]}" "$connection"/{readonly,client}.c tests/studio/live/client.c -o "$tmp/client"
 # Only compiled here, so the tools for a real game keep building.
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stale.c -o "$tmp/stale"
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stats.c -o "$tmp/stats"
@@ -25,6 +25,9 @@ clang "${flags[@]}" -DLOAD_ADDRESS=0 -dynamiclib tests/studio/live/load.c -o "$t
 clang "${flags[@]}" "$connection/readonly.c" "$connection/listener.c" \
     tests/studio/integration/listener.c -o "$tmp/listener"
 "$tmp/listener" "$tmp"
+clang "${flags[@]}" "$connection"/{readonly,listener,client}.c \
+    tests/studio/integration/client.c -o "$tmp/client_limits"
+"$tmp/client_limits" "$tmp"
 
 fail() { echo "attach: $1" >&2; exit 1; }
 start() {

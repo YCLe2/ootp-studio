@@ -30,6 +30,10 @@ enum {
     LEAGUE_SEASON = 0x4644,       /* DATABASE::get_league_season; "season_year" */
     LEAGUE_ID = 0x4e80,           /* "league_id" */
 
+    TEAM_SHOWN_NAME = 0x18, /* TEAM::get_team_name: in the language of the game */
+    TEAM_SHOWN_NICKNAME = 0x48,
+    TEAM_NAME = 0xc0,       /* "name" */
+    TEAM_NICKNAME = 0xd8,   /* "nickname" */
     TEAM_LEAGUE = 0x120,    /* "league_id" */
     TEAM_PARENT = 0x130,    /* "parent_team_id" */
     TEAM_DELETED = 0xc88,   /* DATABASE::purge_deleted_data */
@@ -312,6 +316,7 @@ typedef struct {
     StudioTeamRow *teams;
     StudioLeagueRow *leagues;
     StudioGameLeagueNames *names;
+    char team_name[STUDIO_READONLY_NAME_SIZE]; /* Of the managed team. */
     size_t team_count, league_count;
 } World;
 
@@ -325,7 +330,31 @@ static void drop_world(World *world)
     *world = (World){0};
 }
 
-static bool read_teams(World *world, int32_t count)
+/* "Name Nickname" as the game shows it, or else as it was entered. */
+static bool read_team_name(uint64_t team, char out[STUDIO_READONLY_NAME_SIZE])
+{
+    static const uint32_t fields[][2] = {{TEAM_SHOWN_NAME, TEAM_SHOWN_NICKNAME},
+                                         {TEAM_NAME, TEAM_NICKNAME}};
+    char part[2][STUDIO_READONLY_NAME_SIZE];
+    out[0] = '\0';
+    for (int i = 0; i < 2 && out[0] == '\0'; i++) {
+        for (int k = 0; k < 2; k++)
+            if (!read_name(team + fields[i][k], part[k], sizeof part[k]))
+                return false;
+        const size_t length = strlen(part[0]), more = strlen(part[1]);
+        memcpy(out, part[0], length + 1);
+        const size_t space = length != 0;
+        /* A nickname that does not fit is left out rather than cut. */
+        if (more == 0 || length + space + more >= STUDIO_READONLY_NAME_SIZE)
+            continue;
+        if (space)
+            out[length] = ' ';
+        memcpy(out + length + space, part[1], more + 1);
+    }
+    return true;
+}
+
+static bool read_teams(World *world, int32_t count, int32_t managed_team_id)
 {
     const uint64_t *pointers = world->team_pointers;
     StudioTeamRow *rows = calloc((size_t)count, sizeof *rows);
@@ -343,7 +372,12 @@ static bool read_teams(World *world, int32_t count)
             !copy(team + TEAM_PARENT, &rows[used].parent_id, 4) ||
             !copy(team + TEAM_LEAGUE, &rows[used].league_id, 4))
             return false;
-        used += deleted == 0;
+        if (deleted)
+            continue;
+        if (rows[used].team_id == managed_team_id &&
+            !read_team_name(team, world->team_name))
+            return false;
+        used++;
     }
     world->team_count = used;
     return true;
@@ -415,7 +449,7 @@ static bool read_world(World *world, const Header *header)
     world->league_pointers = read_pointers(header->leagues, header->league_count,
                                            STUDIO_TEAM_MAX_LEAGUES);
     return world->team_pointers != NULL && world->league_pointers != NULL &&
-           read_teams(world, header->team_count) &&
+           read_teams(world, header->team_count, header->managed_team_id) &&
            read_leagues(world, header->league_count);
 }
 
@@ -428,7 +462,8 @@ static bool same_world(const World *a, const World *b, const Header *header)
     if (a->team_count != b->team_count || a->league_count != b->league_count ||
         memcmp(a->team_pointers, b->team_pointers, teams * 8) != 0 ||
         memcmp(a->league_pointers, b->league_pointers, leagues * 8) != 0 ||
-        memcmp(a->teams, b->teams, teams * sizeof *a->teams) != 0)
+        memcmp(a->teams, b->teams, teams * sizeof *a->teams) != 0 ||
+        strcmp(a->team_name, b->team_name) != 0)
         return false;
     for (size_t i = 0; i < a->league_count; i++) {
         if (a->leagues[i].league_id != b->leagues[i].league_id)
@@ -497,6 +532,8 @@ static bool read_snapshot(StudioGameHost *host)
     host->teams = first.teams;
     host->leagues = first.leagues;
     host->names = first.names;
+    memcpy(host->team_name, first.team_name, sizeof host->team_name);
+    snapshot->managed_team_name = host->team_name;
     snapshot->teams = first.teams;
     snapshot->team_count = first.team_count;
     snapshot->leagues = first.leagues;

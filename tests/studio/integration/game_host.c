@@ -165,6 +165,10 @@ static void reset(void)
     set_team(2, OTHER, 0, MLB);
     set_team(3, KBO_CLUB, 0, KBO);
     set_team(4, GONE, 0, MLB);
+    put_pointer(team[0], 0x18, "\1,b274,c695\1");
+    put_pointer(team[0], 0x48, "Yankees");
+    put_pointer(team[0], 0xc0, "New York");
+    put_pointer(team[0], 0xd8, "Yankees");
     team[4][0xc88] = 1;
     team_table[TEAMS] = NULL; /* the game keeps empty places */
     set_league(0, MLB, "Major League Baseball", "MLB");
@@ -595,6 +599,41 @@ static void test_bad_memory(void)
     fresh();
     set_date(world + 0x228, -1, 1, 1);
     expect_status(STUDIO_READONLY_DENIED);
+}
+
+static void expect_team_name(const char *name)
+{
+    expect_status(STUDIO_READONLY_OK);
+    CHECK(strcmp(host.snapshot.managed_team_name, name) == 0);
+}
+
+static void test_team_name(void)
+{
+    char longest[STUDIO_READONLY_NAME_SIZE];
+    fresh();
+    expect_team_name("뉴욕 Yankees");
+    put_pointer(team[0], 0x48, "");
+    expect_team_name("뉴욕");
+    put_pointer(team[0], 0x18, NULL);
+    expect_team_name("New York Yankees");
+    put_pointer(team[0], 0xc0, "");
+    expect_team_name("Yankees");
+    put_pointer(team[0], 0x18, "");
+    put_pointer(team[0], 0xd8, "");
+    expect_team_name(""); /* the app then shows the number */
+    put_pointer(team[0], 0xd8, "Yankees");
+    memset(longest, 'A', sizeof longest - 1);
+    longest[sizeof longest - 1] = '\0';
+    put_pointer(team[0], 0xc0, longest);
+    expect_team_name(longest);
+    longest[sizeof longest - 8] = '\0'; /* one too long with the nickname */
+    expect_team_name(longest);
+    longest[sizeof longest - 9] = '\0'; /* just fits */
+    expect_status(STUDIO_READONLY_OK);
+    CHECK(strlen(host.snapshot.managed_team_name) == sizeof longest - 1);
+    CHECK(strcmp(host.snapshot.managed_team_name + sizeof longest - 9, " Yankees") == 0);
+    put_pointer(team[0], 0xc0, (void *)(uintptr_t)16);
+    expect_status(STUDIO_READONLY_PROVIDER_ERROR);
 }
 
 static void test_names(void)
@@ -1042,6 +1081,7 @@ int main(void)
     test_player_names();
     test_bad_memory();
     test_names();
+    test_team_name();
     test_other_thread();
     test_known_aba();
     test_known_half_day();

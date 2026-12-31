@@ -45,6 +45,7 @@ typedef struct {
 
     uint64_t generation;
     int32_t managed_team_id; /* The team actually managed, not its parent. */
+    const char *managed_team_name; /* UTF-8, to be shown. NULL: unavailable. */
     uint32_t date;
 
     const StudioTeamRow *teams;

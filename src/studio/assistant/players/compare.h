@@ -26,7 +26,10 @@ enum {
     STUDIO_COMPARE_MAX_RATES = STUDIO_BATTING_RATES,
     STUDIO_COMPARE_MAX_PA = 2000,
     STUDIO_COMPARE_MAX_OUTS = 6000,
-    STUDIO_COMPARE_PRESETS = 5
+    STUDIO_COMPARE_PRESETS = 5,
+    /* Less was played than this: too little to tell who is better. */
+    STUDIO_COMPARE_MIN_PA = 100,
+    STUDIO_COMPARE_MIN_OUTS = 30 * 3
 };
 
 typedef enum {
@@ -50,7 +53,9 @@ typedef struct {
      * never scaled and stay NAN. */
     double scaled[STUDIO_READONLY_MAX_COUNTS];
     double factor;     /* scaled = counts * factor */
-    bool small_sample; /* Factor above 1: less was played than is shown. Warn. */
+    bool enlarged;     /* Factor above 1: less was played than is shown. Warn. */
+    bool small_sample; /* What was really played is below the minimum, whatever the
+                        * target. Only for OK; warn, and call nobody better. */
 } StudioCompareSide;
 
 typedef enum {

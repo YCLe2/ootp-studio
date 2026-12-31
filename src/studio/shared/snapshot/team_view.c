@@ -6,6 +6,7 @@
 void studio_team_view_clear(StudioTeamView *view)
 {
     view->snapshot = 0;
+    view->team_name[0] = view->league_name[0] = '\0';
     view->roster = (StudioReadonlyReply){0};
     memset(view->selected, 0, sizeof view->selected);
     view->selected_count = 0;
@@ -47,6 +48,16 @@ static bool same_roster(const StudioReadonlyReply *a, const StudioReadonlyReply 
            memcmp(a->players, b->players, a->count * sizeof a->players[0]) == 0;
 }
 
+/* Which of the two an ID means cannot be known, so no such roster is used. */
+static bool has_duplicate(const StudioReadonlyReply *roster)
+{
+    for (uint32_t i = 1; i < roster->count; i++)
+        for (uint32_t k = 0; k < i; k++)
+            if (roster->players[i].player_id == roster->players[k].player_id)
+                return true;
+    return false;
+}
+
 /* An ID with another birth date is another player. */
 static bool keep_selection(StudioTeamView *view, const StudioReadonlyReply *next)
 {
@@ -78,10 +89,13 @@ StudioTeamViewChange studio_team_view_refresh(StudioTeamView *view,
         return drop(view, STUDIO_TEAM_VIEW_REFUSED, reply.code);
     if (view->snapshot != 0) {
         change = compare(&view->roster.identity, &reply.identity);
-        /* Before asking on, so nothing old is left if that fails. */
-        if (change != STUDIO_TEAM_VIEW_SAME)
+        /* On another date the old roster still says who was selected. */
+        if (change != STUDIO_TEAM_VIEW_SAME && change != STUDIO_TEAM_VIEW_DATE_CHANGED)
             studio_team_view_clear(view);
     }
+    char team_name[STUDIO_READONLY_NAME_SIZE], league_name[STUDIO_READONLY_NAME_SIZE];
+    memcpy(team_name, reply.team_name, sizeof team_name);
+    memcpy(league_name, reply.league_name, sizeof league_name);
     request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
         .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!ask(user, &request, &reply))
@@ -90,9 +104,13 @@ StudioTeamViewChange studio_team_view_refresh(StudioTeamView *view,
         return drop(view, STUDIO_TEAM_VIEW_REFUSED, reply.code);
     if (compare(&request.identity, &reply.identity) != STUDIO_TEAM_VIEW_SAME)
         return drop(view, STUDIO_TEAM_VIEW_REFUSED, STUDIO_READONLY_STALE);
+    if (has_duplicate(&reply))
+        return drop(view, STUDIO_TEAM_VIEW_UNRELIABLE, STUDIO_READONLY_OK);
 
     view->code = STUDIO_READONLY_OK;
-    if (view->snapshot != 0 &&
+    memcpy(view->team_name, team_name, sizeof team_name);
+    memcpy(view->league_name, league_name, sizeof league_name);
+    if (view->snapshot != 0 && change == STUDIO_TEAM_VIEW_SAME &&
         same_roster(&view->roster, &reply))
         return STUDIO_TEAM_VIEW_SAME;
     if (!keep_selection(view, &reply))

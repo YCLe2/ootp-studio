@@ -1,9 +1,11 @@
 #include "studio/shared/connection/readonly.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <time.h>
 
 #ifndef SO_NOSIGPIPE
 #error "SO_NOSIGPIPE is required (macOS only)"
@@ -14,6 +16,7 @@ enum {
     REQUEST_HEADER = 12,
     RESPONSE_HEADER = 16,
     IDENTITY_SIZE = 20,
+    STATUS_SIZE = IDENTITY_SIZE + 2 * STUDIO_READONLY_NAME_SIZE,
     ROSTER_PREFIX = IDENTITY_SIZE + 4, /* Identity plus limit or count. */
     ROW_SIZE = STUDIO_READONLY_ROW_SIZE,
     ROW_NAME = 8,
@@ -125,18 +128,17 @@ static bool identity_equal(const StudioReadonlyIdentity *a,
 }
 
 /* Reads the context and yields its identity only for an accepted session. */
-static StudioReadonlyCode read_identity(const StudioReadonlyProvider *provider,
-                                        StudioReadonlyIdentity *out)
+static StudioReadonlyCode read_allowed(const StudioReadonlyProvider *provider,
+                                       StudioReadonlyContext *out)
 {
-    StudioReadonlyContext context = {0};
-    if (!provider->read_context(provider->user, &context))
+    *out = (StudioReadonlyContext){0};
+    if (!provider->read_context(provider->user, out))
         return STUDIO_READONLY_PROVIDER_ERROR;
     if (!studio_eligibility_is_allowed(
-            studio_eligibility_evaluate(&context.eligibility)) ||
-        !identity_valid(&context.identity) ||
-        context.identity.team_id != context.identity.organization_id)
+            studio_eligibility_evaluate(&out->eligibility)) ||
+        !identity_valid(&out->identity) ||
+        out->identity.team_id != out->identity.organization_id)
         return STUDIO_READONLY_DENIED;
-    *out = context.identity;
     return STUDIO_READONLY_OK;
 }
 
@@ -357,7 +359,8 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
 
     const uint32_t command = get16(request + 6);
     const uint8_t *fields = request + REQUEST_HEADER + IDENTITY_SIZE;
-    StudioReadonlyIdentity wanted = {0}, before = {0}, after = {0};
+    StudioReadonlyIdentity wanted = {0}, before = {0};
+    StudioReadonlyContext context;
     StudioReadonlyStatsQuery query = {0};
     uint32_t limit = 0, count = 0;
     if (command != STUDIO_READONLY_STATUS) {
@@ -379,13 +382,19 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
     }
 
     /* Everything above runs before the provider is first called. */
-    code = read_identity(provider, &before);
+    code = read_allowed(provider, &context);
     if (code != STUDIO_READONLY_OK)
         return code;
+    before = context.identity;
     put_identity(payload, &before);
     *payload_size = IDENTITY_SIZE;
-    if (command == STUDIO_READONLY_STATUS)
+    if (command == STUDIO_READONLY_STATUS) {
+        put_name(payload + IDENTITY_SIZE, context.team_name);
+        put_name(payload + IDENTITY_SIZE + STUDIO_READONLY_NAME_SIZE,
+                 context.league_name);
+        *payload_size = STATUS_SIZE;
         return STUDIO_READONLY_OK;
+    }
     if (!identity_equal(&wanted, &before))
         return STUDIO_READONLY_STALE;
     uint32_t stats_size = 0;
@@ -400,10 +409,10 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
 
     /* Two accepted contexts with equal identities also have equal evidence:
      * the policy fixes every field. */
-    code = read_identity(provider, &after);
+    code = read_allowed(provider, &context);
     if (code != STUDIO_READONLY_OK)
         return code;
-    if (!identity_equal(&before, &after))
+    if (!identity_equal(&before, &context.identity))
         return STUDIO_READONLY_STALE;
     if (command == STUDIO_READONLY_STATS) {
         *payload_size = IDENTITY_SIZE + stats_size;
@@ -456,9 +465,29 @@ size_t studio_readonly_handle(const StudioReadonlyEngine *engine,
     return RESPONSE_HEADER + (size_t)payload_size;
 }
 
-static bool read_all(int fd, uint8_t *data, size_t size)
+/* False once the time has come; a deadline of zero never does. */
+static bool wait_for_data(int fd, uint64_t deadline)
+{
+    while (deadline != 0) {
+        const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (now >= deadline)
+            return false;
+        const uint64_t left = (deadline - now) / 1000000 + 1;
+        struct pollfd wanted = {.fd = fd, .events = POLLIN};
+        const int n = poll(&wanted, 1, left < 60000 ? (int)left : 60000);
+        if (n > 0)
+            return true;
+        if (n < 0 && errno != EINTR)
+            return false;
+    }
+    return true;
+}
+
+static bool read_all(int fd, uint8_t *data, size_t size, uint64_t deadline)
 {
     while (size > 0) {
+        if (!wait_for_data(fd, deadline))
+            return false;
         ssize_t n = recv(fd, data, size, 0);
         if (n < 0 && errno == EINTR)
             continue;
@@ -498,14 +527,14 @@ bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd)
     size_t size = MAGIC_SIZE;
     uint32_t length = 0;
     /* Check the magic first so a short legacy message cannot stall us. */
-    if (!disable_sigpipe(fd) || !read_all(fd, request, MAGIC_SIZE))
+    if (!disable_sigpipe(fd) || !read_all(fd, request, MAGIC_SIZE, 0))
         return false;
     if (memcmp(request, request_magic, MAGIC_SIZE) == 0) {
-        if (!read_all(fd, request + size, REQUEST_HEADER - MAGIC_SIZE))
+        if (!read_all(fd, request + size, REQUEST_HEADER - MAGIC_SIZE, 0))
             return false;
         size = REQUEST_HEADER;
         if (check_header(request, &length) == STUDIO_READONLY_OK) {
-            if (!read_all(fd, request + size, length))
+            if (!read_all(fd, request + size, length, 0))
                 return false;
             size += length;
         }
@@ -541,11 +570,11 @@ bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request)
 }
 
 static bool receive_reply(int fd, const StudioReadonlyRequest *request,
-                          StudioReadonlyReply *reply)
+                          StudioReadonlyReply *reply, uint64_t deadline)
 {
     uint8_t header[RESPONSE_HEADER];
     uint8_t payload[STUDIO_READONLY_MAX_RESPONSE - RESPONSE_HEADER];
-    if (!read_all(fd, header, sizeof header) ||
+    if (!read_all(fd, header, sizeof header, deadline) ||
         memcmp(header, response_magic, MAGIC_SIZE) != 0 ||
         get16(header + 4) != STUDIO_READONLY_VERSION ||
         get16(header + 6) != (uint32_t)request->command)
@@ -562,8 +591,8 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
     if (length > sizeof payload || flags > (roster ? FLAG_TRUNCATED : 0u) ||
         (roster  ? length < ROSTER_PREFIX
          : stats ? length < STATS_PREFIX
-                 : length != IDENTITY_SIZE) ||
-        !read_all(fd, payload, length))
+                 : length != STATUS_SIZE) ||
+        !read_all(fd, payload, length, deadline))
         return false;
     reply->identity = get_identity(payload);
     if (!identity_valid(&reply->identity))
@@ -574,7 +603,9 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
                stats_valid(&reply->stats, &request->stats) &&
                identity_equal(&reply->identity, &request->identity);
     if (!roster)
-        return true;
+        return get_name(payload + IDENTITY_SIZE, reply->team_name) &&
+               get_name(payload + IDENTITY_SIZE + STUDIO_READONLY_NAME_SIZE,
+                        reply->league_name);
     reply->count = get32(payload + IDENTITY_SIZE);
     reply->truncated = flags == FLAG_TRUNCATED;
     if (reply->count > STUDIO_READONLY_MAX_ROWS ||
@@ -599,11 +630,17 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
 bool studio_readonly_client_receive(int fd, const StudioReadonlyRequest *request,
                                     StudioReadonlyReply *reply)
 {
+    return studio_readonly_client_receive_by(fd, request, reply, 0);
+}
+
+bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *request,
+                                       StudioReadonlyReply *reply, uint64_t deadline)
+{
     if (reply == NULL)
         return false;
     memset(reply, 0, sizeof *reply);
     if (request != NULL && command_valid((uint32_t)request->command) &&
-        receive_reply(fd, request, reply))
+        receive_reply(fd, request, reply, deadline))
         return true;
     memset(reply, 0, sizeof *reply);
     return false;
