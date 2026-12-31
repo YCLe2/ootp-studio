@@ -18,6 +18,7 @@ clang "${flags[@]}" tests/studio/integration/attach.c -o "$tmp/program"
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/client.c -o "$tmp/client"
 # Only compiled here, so the tools for a real game keep building.
 clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stale.c -o "$tmp/stale"
+clang "${flags[@]}" "$connection/readonly.c" tests/studio/live/stats.c -o "$tmp/stats"
 clang "${flags[@]}" "$connection/readonly.c" src/studio/shared/snapshot/team_view.c \
     tests/studio/live/view.c -framework CoreFoundation -o "$tmp/view"
 clang "${flags[@]}" -DLOAD_ADDRESS=0 -dynamiclib tests/studio/live/load.c -o "$tmp/load.dylib"

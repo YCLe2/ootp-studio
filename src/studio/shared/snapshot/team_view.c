@@ -82,8 +82,8 @@ StudioTeamViewChange studio_team_view_refresh(StudioTeamView *view,
         if (change != STUDIO_TEAM_VIEW_SAME)
             studio_team_view_clear(view);
     }
-    request = (StudioReadonlyRequest){STUDIO_READONLY_ROSTER, reply.identity,
-                                      STUDIO_READONLY_MAX_ROWS};
+    request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
+        .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!ask(user, &request, &reply))
         return drop(view, STUDIO_TEAM_VIEW_DISCONNECTED, STUDIO_READONLY_NO_REPLY);
     if (reply.code != STUDIO_READONLY_OK)

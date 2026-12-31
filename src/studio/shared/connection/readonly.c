@@ -18,8 +18,21 @@ enum {
     ROW_SIZE = STUDIO_READONLY_ROW_SIZE,
     ROW_NAME = 8,
     ROW_ORIGINAL_NAME = ROW_NAME + STUDIO_READONLY_NAME_SIZE,
+    STATS_REQUEST = IDENTITY_SIZE + 16,
+    STATS_PREFIX = IDENTITY_SIZE + 20,
+    STATS_PLAYER = 12,
+    LINE_COUNTS = 20,
+    LINE_NAME = LINE_COUNTS + 4 * STUDIO_READONLY_MAX_COUNTS,
+    LINE_SIZE = LINE_NAME + STUDIO_READONLY_NAME_SIZE,
     FLAG_TRUNCATED = 1
 };
+
+_Static_assert(REQUEST_HEADER + STATS_REQUEST == STUDIO_READONLY_MAX_REQUEST,
+               "the largest request");
+_Static_assert(STATS_PREFIX + STUDIO_READONLY_MAX_STATS_PLAYERS * STATS_PLAYER +
+                       STUDIO_READONLY_MAX_STATS_LINES * LINE_SIZE <=
+                   STUDIO_READONLY_MAX_RESPONSE - RESPONSE_HEADER,
+               "stats fit in a response");
 
 static const uint8_t request_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'Q'};
 static const uint8_t response_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'P'};
@@ -158,9 +171,141 @@ static StudioReadonlyCode collect(const StudioReadonlyProvider *provider,
     return STUDIO_READONLY_SCAN_LIMIT;
 }
 
+static bool query_valid(const StudioReadonlyStatsQuery *query)
+{
+    if (query->seasons_back > 1 || query->player_count < 1 ||
+        query->player_count > STUDIO_READONLY_MAX_STATS_PLAYERS)
+        return false;
+    for (uint32_t i = 0; i < STUDIO_READONLY_MAX_STATS_PLAYERS; i++)
+        if (i < query->player_count ? query->player_ids[i] <= 0
+                                    : query->player_ids[i] != 0)
+            return false;
+    return true;
+}
+
+static bool stats_valid(const StudioReadonlyStats *stats,
+                        const StudioReadonlyStatsQuery *query)
+{
+    if (stats->league_id <= 0 || stats->current_season < 1000 ||
+        stats->current_season > 9999 ||
+        stats->season != stats->current_season - (int32_t)query->seasons_back ||
+        stats->player_count != query->player_count ||
+        stats->line_count > STUDIO_READONLY_MAX_STATS_LINES)
+        return false;
+    for (uint32_t i = 0; i < stats->player_count; i++)
+        if (stats->players[i].player_id != query->player_ids[i] ||
+            !date_valid(stats->players[i].birth_date) || stats->players[i].position < 0)
+            return false;
+    for (uint32_t i = 0; i < stats->line_count; i++)
+        if (stats->lines[i].player >= stats->player_count ||
+            (stats->lines[i].kind != STUDIO_READONLY_BATTING &&
+             stats->lines[i].kind != STUDIO_READONLY_PITCHING) ||
+            stats->lines[i].league_id <= 0 || stats->lines[i].team_id < 0 ||
+            stats->lines[i].level < 0)
+            return false;
+    return true;
+}
+
+/* Returns the size. */
+static uint32_t put_stats(uint8_t *p, const StudioReadonlyStats *stats)
+{
+    const uint8_t *start = p;
+    put32(p, (uint32_t)stats->league_id);
+    put32(p + 4, (uint32_t)stats->current_season);
+    put32(p + 8, (uint32_t)stats->season);
+    put32(p + 12, stats->player_count);
+    put32(p + 16, stats->line_count);
+    p += STATS_PREFIX - IDENTITY_SIZE;
+    for (uint32_t i = 0; i < stats->player_count; i++, p += STATS_PLAYER) {
+        put32(p, (uint32_t)stats->players[i].player_id);
+        put32(p + 4, stats->players[i].birth_date);
+        put32(p + 8, (uint32_t)stats->players[i].position);
+    }
+    for (uint32_t i = 0; i < stats->line_count; i++, p += LINE_SIZE) {
+        put32(p, stats->lines[i].player);
+        put32(p + 4, (uint32_t)stats->lines[i].kind);
+        put32(p + 8, (uint32_t)stats->lines[i].league_id);
+        put32(p + 12, (uint32_t)stats->lines[i].team_id);
+        put32(p + 16, (uint32_t)stats->lines[i].level);
+        for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
+            put32(p + LINE_COUNTS + 4 * k, (uint32_t)stats->lines[i].counts[k]);
+        put_name(p + LINE_NAME, stats->lines[i].league_name);
+    }
+    return (uint32_t)(p - start);
+}
+
+/* Negative counts are kept: they show that a line is damaged. */
+static int32_t get_signed(const uint8_t *p)
+{
+    const uint32_t v = get32(p);
+    return v <= INT32_MAX ? (int32_t)v : -(int32_t)(UINT32_MAX - v) - 1;
+}
+
+/* False if the size does not fit the counts in it or a name has no end. */
+static bool get_stats(const uint8_t *p, uint32_t size, StudioReadonlyStats *out)
+{
+    if (size < STATS_PREFIX - IDENTITY_SIZE)
+        return false;
+    out->league_id = get_signed(p);
+    out->current_season = get_signed(p + 4);
+    out->season = get_signed(p + 8);
+    out->player_count = get32(p + 12);
+    out->line_count = get32(p + 16);
+    if (out->player_count > STUDIO_READONLY_MAX_STATS_PLAYERS ||
+        out->line_count > STUDIO_READONLY_MAX_STATS_LINES ||
+        size != STATS_PREFIX - IDENTITY_SIZE + out->player_count * STATS_PLAYER +
+                    out->line_count * LINE_SIZE)
+        return false;
+    p += STATS_PREFIX - IDENTITY_SIZE;
+    for (uint32_t i = 0; i < out->player_count; i++, p += STATS_PLAYER) {
+        out->players[i].player_id = get_signed(p);
+        out->players[i].birth_date = get32(p + 4);
+        out->players[i].position = get_signed(p + 8);
+    }
+    for (uint32_t i = 0; i < out->line_count; i++, p += LINE_SIZE) {
+        out->lines[i].player = get32(p);
+        out->lines[i].kind = get_signed(p + 4);
+        out->lines[i].league_id = get_signed(p + 8);
+        out->lines[i].team_id = get_signed(p + 12);
+        out->lines[i].level = get_signed(p + 16);
+        for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
+            out->lines[i].counts[k] = get_signed(p + LINE_COUNTS + 4 * k);
+        if (!get_name(p + LINE_NAME, out->lines[i].league_name))
+            return false;
+    }
+    return true;
+}
+
+static StudioReadonlyCode collect_stats(const StudioReadonlyProvider *provider,
+                                        int32_t team_id,
+                                        const StudioReadonlyStatsQuery *query,
+                                        uint8_t *payload, uint32_t *size)
+{
+    StudioReadonlyStats stats;
+    memset(&stats, 0, sizeof stats);
+    if (provider->read_stats == NULL)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    const StudioReadonlyCode code =
+        provider->read_stats(provider->user, team_id, query, &stats);
+    if (code == STUDIO_READONLY_NOT_ON_TEAM || code == STUDIO_READONLY_TOO_MANY_LINES)
+        return code;
+    if (code != STUDIO_READONLY_OK || !stats_valid(&stats, query))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    *size = put_stats(payload, &stats);
+    return STUDIO_READONLY_OK;
+}
+
 static bool command_valid(uint32_t command)
 {
-    return command == STUDIO_READONLY_STATUS || command == STUDIO_READONLY_ROSTER;
+    return command == STUDIO_READONLY_STATUS || command == STUDIO_READONLY_ROSTER ||
+           command == STUDIO_READONLY_STATS;
+}
+
+static uint32_t request_length(uint32_t command)
+{
+    return command == STUDIO_READONLY_ROSTER  ? ROSTER_PREFIX
+           : command == STUDIO_READONLY_STATS ? STATS_REQUEST
+                                              : 0;
 }
 
 /* Needs a full header. On OK, *length is the exact payload size. */
@@ -171,7 +316,7 @@ static StudioReadonlyCode check_header(const uint8_t *request, uint32_t *length)
     uint32_t command = get16(request + 6);
     if (!command_valid(command))
         return STUDIO_READONLY_BAD_COMMAND;
-    *length = command == STUDIO_READONLY_ROSTER ? ROSTER_PREFIX : 0;
+    *length = request_length(command);
     return get32(request + 8) == *length ? STUDIO_READONLY_OK
                                          : STUDIO_READONLY_BAD_LENGTH;
 }
@@ -192,16 +337,27 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
     if (size != REQUEST_HEADER + (size_t)length)
         return STUDIO_READONLY_BAD_LENGTH;
 
-    bool roster = get16(request + 6) == STUDIO_READONLY_ROSTER;
+    const uint32_t command = get16(request + 6);
+    const uint8_t *fields = request + REQUEST_HEADER + IDENTITY_SIZE;
     StudioReadonlyIdentity wanted = {0}, before = {0}, after = {0};
+    StudioReadonlyStatsQuery query = {0};
     uint32_t limit = 0, count = 0;
-    if (roster) {
+    if (command != STUDIO_READONLY_STATUS) {
         wanted = get_identity(request + REQUEST_HEADER);
-        limit = get32(request + REQUEST_HEADER + IDENTITY_SIZE);
         if (!identity_valid(&wanted))
             return STUDIO_READONLY_BAD_IDENTITY;
+    }
+    if (command == STUDIO_READONLY_ROSTER) {
+        limit = get32(fields);
         if (limit == 0 || limit > STUDIO_READONLY_MAX_ROWS)
             return STUDIO_READONLY_BAD_LIMIT;
+    } else if (command == STUDIO_READONLY_STATS) {
+        query.seasons_back = get32(fields);
+        query.player_count = get32(fields + 4);
+        for (int i = 0; i < STUDIO_READONLY_MAX_STATS_PLAYERS; i++)
+            query.player_ids[i] = get_signed(fields + 8 + 4 * i);
+        if (!query_valid(&query))
+            return STUDIO_READONLY_BAD_PLAYERS;
     }
 
     /* Everything above runs before the provider is first called. */
@@ -210,12 +366,17 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
         return code;
     put_identity(payload, &before);
     *payload_size = IDENTITY_SIZE;
-    if (!roster)
+    if (command == STUDIO_READONLY_STATUS)
         return STUDIO_READONLY_OK;
     if (!identity_equal(&wanted, &before))
         return STUDIO_READONLY_STALE;
-    code = collect(provider, before.team_id, limit, payload + ROSTER_PREFIX,
-                   &count, truncated);
+    uint32_t stats_size = 0;
+    if (command == STUDIO_READONLY_STATS)
+        code = collect_stats(provider, before.team_id, &query, payload + IDENTITY_SIZE,
+                             &stats_size);
+    else
+        code = collect(provider, before.team_id, limit, payload + ROSTER_PREFIX,
+                       &count, truncated);
     if (code != STUDIO_READONLY_OK)
         return code;
 
@@ -226,6 +387,10 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
         return code;
     if (!identity_equal(&before, &after))
         return STUDIO_READONLY_STALE;
+    if (command == STUDIO_READONLY_STATS) {
+        *payload_size = IDENTITY_SIZE + stats_size;
+        return STUDIO_READONLY_OK;
+    }
     put32(payload + IDENTITY_SIZE, count);
     *payload_size = ROSTER_PREFIX + count * ROW_SIZE;
     return STUDIO_READONLY_OK;
@@ -336,16 +501,22 @@ bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request)
     uint8_t data[STUDIO_READONLY_MAX_REQUEST] = {0};
     if (request == NULL || !command_valid((uint32_t)request->command))
         return false;
-    bool roster = request->command == STUDIO_READONLY_ROSTER;
-    uint32_t length = roster ? ROSTER_PREFIX : 0;
+    const uint32_t length = request_length((uint32_t)request->command);
+    uint8_t *fields = data + REQUEST_HEADER + IDENTITY_SIZE;
     memcpy(data, request_magic, MAGIC_SIZE);
     put16(data + 4, STUDIO_READONLY_VERSION);
     put16(data + 6, (uint32_t)request->command);
     put32(data + 8, length);
     /* A status request may leave its other fields uninitialized. */
-    if (roster) {
+    if (request->command != STUDIO_READONLY_STATUS)
         put_identity(data + REQUEST_HEADER, &request->identity);
-        put32(data + REQUEST_HEADER + IDENTITY_SIZE, request->limit);
+    if (request->command == STUDIO_READONLY_ROSTER) {
+        put32(fields, request->limit);
+    } else if (request->command == STUDIO_READONLY_STATS) {
+        put32(fields, request->stats.seasons_back);
+        put32(fields + 4, request->stats.player_count);
+        for (int i = 0; i < STUDIO_READONLY_MAX_STATS_PLAYERS; i++)
+            put32(fields + 8 + 4 * i, (uint32_t)request->stats.player_ids[i]);
     }
     return disable_sigpipe(fd) &&
            write_all(fd, data, REQUEST_HEADER + (size_t)length);
@@ -364,18 +535,26 @@ static bool receive_reply(int fd, const StudioReadonlyRequest *request,
     uint32_t code = get16(header + 8), flags = get16(header + 10);
     uint32_t length = get32(header + 12);
     bool roster = request->command == STUDIO_READONLY_ROSTER;
-    if (code < STUDIO_READONLY_OK || code > STUDIO_READONLY_SCAN_LIMIT)
+    const bool stats = request->command == STUDIO_READONLY_STATS;
+    if (code < STUDIO_READONLY_OK || code > STUDIO_READONLY_TOO_MANY_LINES)
         return false;
     reply->code = (StudioReadonlyCode)code;
     if (code != STUDIO_READONLY_OK)
         return length == 0 && flags == 0;
     if (length > sizeof payload || flags > (roster ? FLAG_TRUNCATED : 0u) ||
-        (roster ? length < ROSTER_PREFIX : length != IDENTITY_SIZE) ||
+        (roster  ? length < ROSTER_PREFIX
+         : stats ? length < STATS_PREFIX
+                 : length != IDENTITY_SIZE) ||
         !read_all(fd, payload, length))
         return false;
     reply->identity = get_identity(payload);
     if (!identity_valid(&reply->identity))
         return false;
+    if (stats)
+        return get_stats(payload + IDENTITY_SIZE, length - IDENTITY_SIZE,
+                         &reply->stats) &&
+               stats_valid(&reply->stats, &request->stats) &&
+               identity_equal(&reply->identity, &request->identity);
     if (!roster)
         return true;
     reply->count = get32(payload + IDENTITY_SIZE);

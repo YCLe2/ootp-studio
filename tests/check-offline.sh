@@ -9,7 +9,7 @@ case "${1:-}" in
 esac
 (
     studio_tmp=$(mktemp -d)
-    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view"; rmdir "$studio_tmp"' EXIT
+    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view" "$studio_tmp/stats_view" "$studio_tmp/compare"; rmdir "$studio_tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
     "$studio_tmp/eligibility"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c tests/studio/integration/readonly.c -o "$studio_tmp/readonly"
@@ -22,6 +22,10 @@ esac
     TSAN_OPTIONS=halt_on_error=1 "$studio_tmp/game_host_threads"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/snapshot/team_view.c tests/studio/integration/team_view.c -framework CoreFoundation -o "$studio_tmp/team_view"
     "$studio_tmp/team_view"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/snapshot/team_view.c src/studio/shared/snapshot/stats_view.c tests/studio/integration/stats_view.c -framework CoreFoundation -o "$studio_tmp/stats_view"
+    "$studio_tmp/stats_view"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/snapshot/stats_view.c src/studio/assistant/players/compare.c src/evaluation/grades.c tests/studio/assistant/compare.c -o "$studio_tmp/compare"
+    "$studio_tmp/compare"
 )
 tests/studio/integration/attach.sh
 tests/run-regressions.sh

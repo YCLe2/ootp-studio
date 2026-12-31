@@ -24,28 +24,42 @@
  *   request   "OSRQ" version:u16 command:u16 length:u32, then payload
  *     STATUS  no payload
  *     ROSTER  identity, limit:u32
+ *     STATS   identity, seasons_back:u32 count:u32 player_id:u32[2]; the second
+ *             ID is zero if the count is 1
  *   response  "OSRP" version:u16 command:u16 code:u16 flags:u16 length:u32
  *     STATUS  identity
  *     ROSTER  identity, count:u32, count * row
+ *     STATS   identity, league_id:u32 current_season:u32 season:u32 players:u32
+ *             lines:u32, players * player, lines * line
  *   row       player_id:u32 birth_date:u32 name:64 original_name:64, both UTF-8
  *             padded with at least one zero
+ *   player    player_id:u32 birth_date:u32 position:u32, in the order asked
+ *   line      player:u32 (0 or 1, the order asked) kind:u32 league_id:u32 team_id:u32
+ *             level:u32 counts:i32[12] league_name:64, as the names above
  *   identity  generation:u64 organization_id:u32 team_id:u32 date:u32
  * Flag bit 0 means the roster was truncated. Any code but OK has no payload.
+ *
+ * STATS sends the season lines as the game keeps them, one per club and league and
+ * sometimes more, without adding them up or judging them: see players/compare.h.
  */
 enum {
-    STUDIO_READONLY_VERSION = 2, /* 1 had no names */
+    STUDIO_READONLY_VERSION = 3, /* 1 had no names, 2 no stats */
     STUDIO_READONLY_MAX_ROWS = 256,
     STUDIO_READONLY_NAME_SIZE = 64,
     STUDIO_READONLY_ROW_SIZE = 8 + 2 * STUDIO_READONLY_NAME_SIZE,
     /* The provider must report END within this many next_player calls. */
     STUDIO_READONLY_MAX_SCAN = 262144,
-    STUDIO_READONLY_MAX_REQUEST = 12 + 24,
+    STUDIO_READONLY_MAX_REQUEST = 12 + 36,
+    STUDIO_READONLY_MAX_STATS_PLAYERS = 2,
+    STUDIO_READONLY_MAX_STATS_LINES = 32, /* Of one request; more is refused. */
+    STUDIO_READONLY_MAX_COUNTS = 12,
     STUDIO_READONLY_MAX_RESPONSE = 16 + 24 + STUDIO_READONLY_ROW_SIZE * STUDIO_READONLY_MAX_ROWS
 };
 
 typedef enum {
     STUDIO_READONLY_STATUS = 1,
-    STUDIO_READONLY_ROSTER = 2
+    STUDIO_READONLY_ROSTER = 2,
+    STUDIO_READONLY_STATS = 3
 } StudioReadonlyCommand;
 
 /* Zero is never sent, so a zeroed reply is not a success. */
@@ -61,7 +75,10 @@ typedef enum {
     STUDIO_READONLY_DENIED,
     STUDIO_READONLY_STALE,
     STUDIO_READONLY_PROVIDER_ERROR,
-    STUDIO_READONLY_SCAN_LIMIT
+    STUDIO_READONLY_SCAN_LIMIT,
+    STUDIO_READONLY_BAD_PLAYERS, /* Season, count or IDs that cannot be asked for. */
+    STUDIO_READONLY_NOT_ON_TEAM, /* A player who is not on the managed team. */
+    STUDIO_READONLY_TOO_MANY_LINES
 } StudioReadonlyCode;
 
 /* Dates are YYYYMMDD. Generation is opaque, nonzero and must change whenever the
@@ -92,6 +109,55 @@ typedef struct {
     const char *original_name;
 } StudioReadonlyPlayer;
 
+/* Zero is neither. */
+typedef enum {
+    STUDIO_READONLY_BATTING = 1,
+    STUDIO_READONLY_PITCHING = 2
+} StudioReadonlyKind;
+
+/* Positions in counts. The rest of the array is zero. */
+enum {
+    STUDIO_BATTING_G, STUDIO_BATTING_PA, STUDIO_BATTING_AB, STUDIO_BATTING_H,
+    STUDIO_BATTING_2B, STUDIO_BATTING_3B, STUDIO_BATTING_HR, STUDIO_BATTING_BB,
+    STUDIO_BATTING_SO, STUDIO_BATTING_HBP, STUDIO_BATTING_SF, STUDIO_BATTING_COUNTS
+};
+enum {
+    STUDIO_PITCHING_G, STUDIO_PITCHING_GS, STUDIO_PITCHING_OUTS, STUDIO_PITCHING_H,
+    STUDIO_PITCHING_HR, STUDIO_PITCHING_BB, STUDIO_PITCHING_SO, STUDIO_PITCHING_HBP,
+    STUDIO_PITCHING_ER, STUDIO_PITCHING_COUNTS
+};
+
+/* Season lines of one or two players. Only 4-byte fields and text, so there is no
+ * padding: zeroed first, two of them can be compared as memory. */
+typedef struct {
+    int32_t league_id; /* Of the managed club. */
+    int32_t current_season;
+    int32_t season; /* The one the lines are of. */
+    uint32_t player_count;
+    struct {
+        int32_t player_id;
+        uint32_t birth_date;
+        int32_t position; /* 1 pitcher. Says nothing about which lines exist. */
+    } players[STUDIO_READONLY_MAX_STATS_PLAYERS];
+    uint32_t line_count;
+    struct {
+        uint32_t player; /* Position in players. */
+        int32_t kind;    /* StudioReadonlyKind */
+        int32_t league_id;
+        int32_t team_id; /* Zero: the game does not say which club. */
+        int32_t level;
+        int32_t counts[STUDIO_READONLY_MAX_COUNTS];
+        /* Empty for the KBO and for a league the save does not name. */
+        char league_name[STUDIO_READONLY_NAME_SIZE];
+    } lines[STUDIO_READONLY_MAX_STATS_LINES];
+} StudioReadonlyStats;
+
+typedef struct {
+    uint32_t seasons_back; /* 0 the league's current season, 1 the one before. */
+    uint32_t player_count; /* 1 or 2; the same player twice is allowed. */
+    int32_t player_ids[STUDIO_READONLY_MAX_STATS_PLAYERS];
+} StudioReadonlyStatsQuery;
+
 typedef enum {
     STUDIO_READONLY_NEXT_ERROR = 0,
     STUDIO_READONLY_NEXT_PLAYER,
@@ -105,6 +171,11 @@ typedef struct {
     bool (*read_context)(void *user, StudioReadonlyContext *out);
     StudioReadonlyNext (*next_player)(void *user, uint32_t index,
                                       StudioReadonlyPlayer *out);
+    /* Fills a zeroed out for players of this team, all read together. Returns OK,
+     * NOT_ON_TEAM, TOO_MANY_LINES or PROVIDER_ERROR. NULL if there are no stats. */
+    StudioReadonlyCode (*read_stats)(void *user, int32_t team_id,
+                                     const StudioReadonlyStatsQuery *query,
+                                     StudioReadonlyStats *out);
 } StudioReadonlyProvider;
 
 /* Caller-owned storage; treat as private. There is nothing to release. */
@@ -112,7 +183,8 @@ typedef struct {
     StudioReadonlyProvider provider;
 } StudioReadonlyEngine;
 
-/* Copies the provider without calling it. False if a callback is missing. */
+/* Copies the provider without calling it. False if a callback other than read_stats
+ * is missing. */
 bool studio_readonly_start(StudioReadonlyEngine *engine,
                            const StudioReadonlyProvider *provider);
 
@@ -131,8 +203,9 @@ bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd);
 
 typedef struct {
     StudioReadonlyCommand command;
-    StudioReadonlyIdentity identity; /* Roster only, from a status reply. */
+    StudioReadonlyIdentity identity; /* From a status reply; not for STATUS. */
     uint32_t limit;                  /* Roster only, 1..MAX_ROWS. */
+    StudioReadonlyStatsQuery stats;  /* Stats only. */
 } StudioReadonlyRequest;
 
 typedef struct {
@@ -146,6 +219,7 @@ typedef struct {
         char name[STUDIO_READONLY_NAME_SIZE]; /* Empty: unavailable. */
         char original_name[STUDIO_READONLY_NAME_SIZE];
     } players[STUDIO_READONLY_MAX_ROWS];
+    StudioReadonlyStats stats;
 } StudioReadonlyReply;
 
 /* Client half: send, then receive once with the same request. Receive returns

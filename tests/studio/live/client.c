@@ -48,8 +48,8 @@ int main(int argc, char **argv)
         return 1;
     printf("organization %d team %d date %u\n", (int)reply.identity.organization_id,
            (int)reply.identity.team_id, (unsigned)reply.identity.date);
-    request = (StudioReadonlyRequest){STUDIO_READONLY_ROSTER, reply.identity,
-                                      STUDIO_READONLY_MAX_ROWS};
+    request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
+        .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!ask(argv[1], &request, &reply)) {
         puts("no connection");
         return 2;

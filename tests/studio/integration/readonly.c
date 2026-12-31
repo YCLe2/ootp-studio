@@ -17,7 +17,7 @@
         } \
     } while (0)
 
-enum { ORG = 10, AFFILIATE = 55, ROSTER_REQUEST = 36, RESPONSE_HEADER = 16 };
+enum { ORG = 10, AFFILIATE = 55, ROSTER_REQUEST = 36, STATS_REQUEST = 48, RESPONSE_HEADER = 16 };
 
 /* A test sends and receives in turn, so a whole response has to fit. */
 static void open_pair(int fd[2])
@@ -51,7 +51,9 @@ typedef struct {
     int close_fd;                             /* closed during first read */
     const StudioReadonlyPlayer *players;
     size_t player_count;
-    unsigned context_calls, player_calls;
+    StudioReadonlyStats stats;
+    StudioReadonlyCode stats_code;
+    unsigned context_calls, player_calls, stats_calls;
 } Mock;
 
 static bool mock_context(void *user, StudioReadonlyContext *out)
@@ -83,6 +85,19 @@ static StudioReadonlyNext mock_player(void *user, uint32_t index,
     return STUDIO_READONLY_NEXT_PLAYER;
 }
 
+static StudioReadonlyCode mock_stats(void *user, int32_t team_id,
+                                     const StudioReadonlyStatsQuery *query,
+                                     StudioReadonlyStats *out)
+{
+    static const StudioReadonlyStats empty;
+    Mock *mock = user;
+    mock->stats_calls++;
+    CHECK(team_id == ORG && query->player_count >= 1);
+    CHECK(memcmp(out, &empty, sizeof empty) == 0);
+    *out = mock->stats;
+    return mock->stats_code;
+}
+
 static Mock new_mock(void)
 {
     Mock mock = {
@@ -99,6 +114,29 @@ static Mock new_mock(void)
         .player_count = sizeof world / sizeof world[0]
     };
     mock.later = mock.context;
+    mock.stats_code = STUDIO_READONLY_OK;
+    mock.stats.league_id = 203;
+    mock.stats.current_season = 2028;
+    mock.stats.season = 2027;
+    mock.stats.player_count = 2;
+    mock.stats.players[0].player_id = 101;
+    mock.stats.players[0].birth_date = 19950704;
+    mock.stats.players[0].position = 1;
+    mock.stats.players[1].player_id = 102;
+    mock.stats.players[1].birth_date = 20000229;
+    mock.stats.players[1].position = 10;
+    mock.stats.line_count = 2;
+    for (int i = 0; i < 2; i++) {
+        mock.stats.lines[i].player = (uint32_t)i;
+        mock.stats.lines[i].kind = i == 0 ? STUDIO_READONLY_PITCHING
+                                          : STUDIO_READONLY_BATTING;
+        mock.stats.lines[i].league_id = 203;
+        mock.stats.lines[i].team_id = i * ORG;
+        mock.stats.lines[i].level = 1;
+        for (int k = 0; k < STUDIO_READONLY_MAX_COUNTS; k++)
+            mock.stats.lines[i].counts[k] = 100 * i + k - 2; /* some negative */
+    }
+    strlcpy(mock.stats.lines[1].league_name, "리그 É", STUDIO_READONLY_NAME_SIZE);
     return mock;
 }
 
@@ -111,7 +149,7 @@ static void set_affiliate(StudioReadonlyContext *context)
 static StudioReadonlyEngine start(Mock *mock)
 {
     StudioReadonlyEngine engine;
-    StudioReadonlyProvider provider = {mock, mock_context, mock_player};
+    StudioReadonlyProvider provider = {mock, mock_context, mock_player, mock_stats};
     CHECK(studio_readonly_start(&engine, &provider));
     CHECK(mock->context_calls == 0 && mock->player_calls == 0);
     return engine;
@@ -120,9 +158,20 @@ static StudioReadonlyEngine start(Mock *mock)
 static StudioReadonlyRequest roster_for(const Mock *mock, uint32_t limit)
 {
     StudioReadonlyRequest request = {
-        STUDIO_READONLY_ROSTER, mock->context.identity, limit
+        .command = STUDIO_READONLY_ROSTER,
+        .identity = mock->context.identity,
+        .limit = limit
     };
     return request;
+}
+
+static StudioReadonlyRequest stats_for(const Mock *mock)
+{
+    return (StudioReadonlyRequest){
+        .command = STUDIO_READONLY_STATS,
+        .identity = mock->context.identity,
+        .stats = {.seasons_back = 1, .player_count = 2, .player_ids = {101, 102}}
+    };
 }
 
 /* Runs one request on a fresh connection with fresh counters. */
@@ -131,7 +180,7 @@ static StudioReadonlyReply ask(Mock *mock, StudioReadonlyRequest request)
     static const StudioReadonlyReply empty;
     StudioReadonlyReply reply;
     int fd[2];
-    mock->context_calls = mock->player_calls = 0;
+    mock->context_calls = mock->player_calls = mock->stats_calls = 0;
     StudioReadonlyEngine engine = start(mock);
     open_pair(fd);
     CHECK(studio_readonly_client_send(fd[0], &request));
@@ -142,7 +191,8 @@ static StudioReadonlyReply ask(Mock *mock, StudioReadonlyRequest request)
     if (reply.code != STUDIO_READONLY_OK)
         CHECK(reply.identity.generation == 0 && reply.identity.team_id == 0 &&
               reply.count == 0 && !reply.truncated &&
-              memcmp(reply.players, empty.players, sizeof reply.players) == 0);
+              memcmp(reply.players, empty.players, sizeof reply.players) == 0 &&
+              memcmp(&reply.stats, &empty.stats, sizeof reply.stats) == 0);
     return reply;
 }
 
@@ -245,9 +295,11 @@ static void test_malformed(void)
         {0, 'X', STUDIO_READONLY_BAD_MAGIC},
         {5, 0, STUDIO_READONLY_BAD_VERSION},
         {5, 1, STUDIO_READONLY_BAD_VERSION}, /* rows without names */
-        {5, 3, STUDIO_READONLY_BAD_VERSION},
+        {5, 2, STUDIO_READONLY_BAD_VERSION}, /* no stats */
+        {5, 4, STUDIO_READONLY_BAD_VERSION},
         {7, 0, STUDIO_READONLY_BAD_COMMAND},
-        {7, 3, STUDIO_READONLY_BAD_COMMAND},
+        {7, 4, STUDIO_READONLY_BAD_COMMAND},
+        {7, STUDIO_READONLY_STATS, STUDIO_READONLY_BAD_LENGTH},
         {7, STUDIO_READONLY_STATUS, STUDIO_READONLY_BAD_LENGTH},
         {8, 0xff, STUDIO_READONLY_BAD_LENGTH},
         {11, 23, STUDIO_READONLY_BAD_LENGTH},
@@ -287,7 +339,7 @@ static void test_malformed(void)
     memset(response, 0xff, sizeof response);
     CHECK(studio_readonly_handle(&engine, NULL, 0, response) == 0);
     CHECK(memcmp(response, cleared, sizeof response) == 0);
-    StudioReadonlyProvider partial = {&mock, mock_context, NULL};
+    StudioReadonlyProvider partial = {&mock, mock_context, NULL, mock_stats};
     CHECK(!studio_readonly_start(&engine, &partial));
 }
 
@@ -454,11 +506,11 @@ static void test_transport(void)
     CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
 
     /* A bad request command fails before reading, even if the reply echoes it. */
-    data[7] = 3;
+    data[7] = 4;
     size = studio_readonly_handle(&engine, data, ROSTER_REQUEST, response);
-    CHECK(size == RESPONSE_HEADER && response[7] == 3);
+    CHECK(size == RESPONSE_HEADER && response[7] == 4);
     CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
-    request.command = (StudioReadonlyCommand)3;
+    request.command = (StudioReadonlyCommand)4;
     memset(&reply, 0xff, sizeof reply);
     CHECK(!studio_readonly_client_receive(fd[0], &request, &reply));
     CHECK(reply.code == STUDIO_READONLY_NO_REPLY && reply.count == 0);
@@ -467,9 +519,142 @@ static void test_transport(void)
     close(fd[1]);
 }
 
+static void test_stats(void)
+{
+    static const struct {
+        size_t offset;
+        uint8_t value;
+        StudioReadonlyCode code;
+    } edits[] = {
+        {5, 2, STUDIO_READONLY_BAD_VERSION},
+        {7, STUDIO_READONLY_ROSTER, STUDIO_READONLY_BAD_LENGTH},
+        {27, 0, STUDIO_READONLY_BAD_IDENTITY},
+        {32, 1, STUDIO_READONLY_BAD_PLAYERS},
+        {35, 2, STUDIO_READONLY_BAD_PLAYERS}, /* two seasons back */
+        {39, 0, STUDIO_READONLY_BAD_PLAYERS},
+        {39, 1, STUDIO_READONLY_BAD_PLAYERS}, /* and yet a second ID */
+        {39, 3, STUDIO_READONLY_BAD_PLAYERS},
+        {40, 0x80, STUDIO_READONLY_BAD_PLAYERS},
+        {47, 0, STUDIO_READONLY_BAD_PLAYERS}
+    };
+    static const StudioReadonlyStats empty;
+    Mock mock = new_mock();
+    uint8_t valid[64], data[64];
+    StudioReadonlyReply reply = ask(&mock, stats_for(&mock));
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.count == 0);
+    CHECK(reply.identity.generation == mock.context.identity.generation);
+    CHECK(memcmp(&reply.stats, &mock.stats, sizeof reply.stats) == 0);
+    CHECK(mock.stats_calls == 1 && mock.context_calls == 2 && mock.player_calls == 0);
+    reply = ask(&mock, roster_for(&mock, 5));
+    CHECK(memcmp(&reply.stats, &empty, sizeof empty) == 0);
+
+    CHECK(encode(stats_for(&mock), valid, sizeof valid) == STATS_REQUEST);
+    for (size_t i = 0; i < sizeof edits / sizeof edits[0]; i++) {
+        memcpy(data, valid, sizeof data);
+        data[edits[i].offset] = edits[i].value;
+        expect_rejected(data, STATS_REQUEST, edits[i].code);
+    }
+
+    /* As many as fit, one player only, and the same player twice. */
+    mock.stats.line_count = STUDIO_READONLY_MAX_STATS_LINES;
+    for (int i = 2; i < STUDIO_READONLY_MAX_STATS_LINES; i++)
+        mock.stats.lines[i] = mock.stats.lines[i % 2];
+    reply = ask(&mock, stats_for(&mock));
+    CHECK(memcmp(&reply.stats, &mock.stats, sizeof reply.stats) == 0);
+    mock = new_mock();
+    StudioReadonlyRequest request = stats_for(&mock);
+    request.stats.player_ids[1] = 101;
+    mock.stats.players[1] = mock.stats.players[0];
+    CHECK(ask(&mock, request).code == STUDIO_READONLY_OK);
+    request.stats.player_count = 1;
+    request.stats.player_ids[1] = 0;
+    mock.stats.player_count = 1;
+    memset(&mock.stats.players[1], 0, sizeof mock.stats.players[1]);
+    mock.stats.line_count = 0;
+    CHECK(ask(&mock, request).code == STUDIO_READONLY_OK);
+
+    /* What the provider says, and answers it must not give. */
+    static const StudioReadonlyCode codes[] = {
+        STUDIO_READONLY_NOT_ON_TEAM, STUDIO_READONLY_TOO_MANY_LINES,
+        STUDIO_READONLY_PROVIDER_ERROR, STUDIO_READONLY_NO_REPLY};
+    for (int i = 0; i < 4; i++) {
+        mock = new_mock();
+        mock.stats_code = codes[i];
+        CHECK(ask(&mock, stats_for(&mock)).code ==
+              (i < 2 ? codes[i] : STUDIO_READONLY_PROVIDER_ERROR));
+    }
+    for (int i = 0; i < 9; i++) {
+        mock = new_mock();
+        switch (i) {
+        case 0: mock.stats.season = 2028; break; /* not the one asked for */
+        case 1: mock.stats.league_id = 0; break;
+        case 2: mock.stats.player_count = 1; break;
+        case 3: mock.stats.players[1].player_id = 103; break;
+        case 4: mock.stats.players[1].birth_date = 0; break;
+        case 5: mock.stats.line_count = STUDIO_READONLY_MAX_STATS_LINES + 1; break;
+        case 6: mock.stats.lines[1].player = 2; break;
+        case 7: mock.stats.lines[1].kind = 3; break;
+        case 8: mock.stats.lines[1].team_id = -1; break;
+        }
+        CHECK(ask(&mock, stats_for(&mock)).code == STUDIO_READONLY_PROVIDER_ERROR);
+    }
+
+    /* Refused before the lines are read, or after, when the day has changed. */
+    mock = new_mock();
+    set_affiliate(&mock.context);
+    Mock club = new_mock();
+    CHECK(ask(&mock, stats_for(&club)).code == STUDIO_READONLY_DENIED);
+    CHECK(mock.stats_calls == 0);
+    mock = new_mock();
+    request = stats_for(&mock);
+    request.identity.generation++;
+    CHECK(ask(&mock, request).code == STUDIO_READONLY_STALE && mock.stats_calls == 0);
+    mock = new_mock();
+    mock.changes = true;
+    mock.later.identity.date = 20280301;
+    CHECK(ask(&mock, stats_for(&mock)).code == STUDIO_READONLY_STALE);
+    CHECK(mock.stats_calls == 1);
+
+    /* A client that gets a cut or changed answer has nothing. */
+    mock = new_mock();
+    StudioReadonlyEngine engine = start(&mock);
+    uint8_t response[STUDIO_READONLY_MAX_RESPONSE];
+    const size_t size =
+        studio_readonly_handle(&engine, valid, STATS_REQUEST, response);
+    static const struct { size_t offset; uint8_t value; } changes[] = {
+        {15, 0},                         /* length */
+        {RESPONSE_HEADER + 35, 3},       /* players */
+        {RESPONSE_HEADER + 39, 1},       /* lines */
+        {RESPONSE_HEADER + 40, 0xff},    /* a player's ID */
+        {RESPONSE_HEADER + 40 + 24 + 131, 'x'} /* a name without an end */
+    };
+    request = stats_for(&mock);
+    for (size_t i = 0; i <= sizeof changes / sizeof changes[0]; i++) {
+        int fd[2];
+        uint8_t changed[STUDIO_READONLY_MAX_RESPONSE];
+        memcpy(changed, response, sizeof changed);
+        if (i > 0)
+            changed[changes[i - 1].offset] = changes[i - 1].value;
+        open_pair(fd);
+        CHECK(send(fd[1], changed, size, 0) == (ssize_t)size);
+        close(fd[1]);
+        CHECK(studio_readonly_client_receive(fd[0], &request, &reply) == (i == 0));
+        CHECK(i == 0 || memcmp(&reply.stats, &empty, sizeof empty) == 0);
+        close(fd[0]);
+    }
+
+    /* A provider may have no stats. */
+    const StudioReadonlyProvider without = {&mock, mock_context, mock_player, NULL};
+    CHECK(studio_readonly_start(&engine, &without));
+    CHECK(studio_readonly_handle(&engine, valid, STATS_REQUEST, response) ==
+          RESPONSE_HEADER);
+    CHECK(response[9] == STUDIO_READONLY_PROVIDER_ERROR);
+}
+
 int main(void)
 {
     test_normal();
+    test_stats();
     test_limits();
     test_malformed();
     test_denied();

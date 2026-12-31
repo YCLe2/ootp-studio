@@ -32,7 +32,7 @@ static uint8_t *const pt_active =
     globals + (STUDIO_GAME_PT_ACTIVE_ADDRESS - STUDIO_GAME_LOAD_RESULT_ADDRESS);
 static uint8_t database[0x3200], world[0x500], manager[0x100];
 static uint8_t team[TEAMS][0x4500], league[LEAGUES][0x4f00];
-static uint8_t player[PLAYERS][0x100];
+static uint8_t player[PLAYERS][0x1500];
 static void *team_table[TEAMS + 1], *league_table[LEAGUES], *player_table[PLAYERS + 1];
 static uint8_t first_name[PLAYERS][0x40], last_name[PLAYERS][0x40];
 static StudioGameHost host;
@@ -242,7 +242,8 @@ static StudioReadonlyReply status(void)
 
 static StudioReadonlyReply roster(StudioReadonlyIdentity identity)
 {
-    return ask((StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256});
+    return ask((StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
+        .identity = identity, .limit = 256});
 }
 
 static void fresh(void)
@@ -467,7 +468,8 @@ static void test_reload(void)
         interrupt = reload;
         interrupt_after = at;
         const StudioReadonlyReply reply = ask_unwatched(
-            (StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256});
+            (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
+        .identity = identity, .limit = 256});
         CHECK(interrupt == NULL);
         CHECK(reply.code == STUDIO_READONLY_STALE ||
               reply.code == STUDIO_READONLY_PROVIDER_ERROR);
@@ -481,7 +483,8 @@ static void test_watch(void)
     /* Nobody watching: no answer, rather than one that may be of another save. */
     fresh();
     const StudioReadonlyIdentity identity = status().identity;
-    const StudioReadonlyRequest request = {STUDIO_READONLY_ROSTER, identity, 256};
+    const StudioReadonlyRequest request = {.command = STUDIO_READONLY_ROSTER,
+        .identity = identity, .limit = 256};
     pass(STUDIO_GAME_WATCH_LIMIT_MS);
     CHECK(ask_unwatched(request).code == STUDIO_READONLY_OK);
     pass(1);
@@ -677,7 +680,8 @@ static StudioReadonlyIdentity wait_for_status(void)
 
 static StudioReadonlyCode ask_roster(StudioReadonlyIdentity identity)
 {
-    return ask_unwatched((StudioReadonlyRequest){STUDIO_READONLY_ROSTER, identity, 256})
+    return ask_unwatched((StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
+        .identity = identity, .limit = 256})
         .code;
 }
 
@@ -799,6 +803,176 @@ static void test_known_half_day(void)
     CHECK(reply.players[1].birth_date == 20000226);
 }
 
+/* The game keeps player 1 in the first place and so on, so stats need a wide table. */
+enum { WIDE = 110, LINES = 40 };
+static void *wide_table[WIDE];
+static uint8_t batting[LINES][96], pitching[LINES][128];
+static void *batting_table[LINES], *pitching_table[LINES];
+
+static void put16(void *base, size_t at, int16_t v) { put(base, at, &v, 2); }
+
+static void set_line(uint8_t *line, int16_t year, int32_t team_id, int32_t league_id,
+                     uint8_t split)
+{
+    put16(line, 0x20, year);
+    put32(line, 0x24, team_id);
+    put32(line, 0x2c, league_id);
+    line[0x30] = 1;
+    line[0x31] = split;
+}
+
+static void set_line_counts(int batters, int pitchers)
+{
+    put32(player[0], 0x1354, batters);
+    put32(player[0], 0x1454, pitchers);
+}
+
+/* Player 100 bats and pitches, 106 has no lines at all. */
+static void fresh_stats(void)
+{
+    fresh();
+    memset(wide_table, 0, sizeof wide_table);
+    memset(batting, 0, sizeof batting);
+    memset(pitching, 0, sizeof pitching);
+    for (int i = 0; i < PLAYERS; i++)
+        wide_table[99 + i] = player[i];
+    put_pointer(database, 0x28, wide_table);
+    put32(database, 0x34, WIDE);
+    for (int i = 0; i < LEAGUES; i++)
+        put32(league[i], 0x4644, 2026);
+    player[0][0xcb0] = 1;
+    player[6][0xcb0] = 8;
+    for (int i = 0; i < LINES; i++) {
+        batting_table[i] = batting[i];
+        pitching_table[i] = pitching[i];
+        set_line(batting[i], 2025, CLUB, MLB, 1);
+        set_line(pitching[i], 2025, CLUB, MLB, 1);
+    }
+    put_pointer(player[0], 0x1348, batting_table);
+    put_pointer(player[0], 0x1448, pitching_table);
+    set_line_counts(6, 2);
+
+    uint8_t *line = batting[0];
+    static const struct { size_t at; int16_t value; } words[] = {
+        {0x34, 400}, {0x36, 301}, {0x38, 90}, {0x3a, 500}, {0x42, 60}, {0x46, 140}};
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        put16(line, words[i].at, words[i].value);
+    line[0x4a] = 30; line[0x4b] = 4; line[0x4c] = 200; line[0x51] = 5; line[0x52] = 7;
+    set_line(batting[1], 2025, CLUB, MLB, 2);  /* against left */
+    set_line(batting[2], 2025, CLUB, MLB, 21); /* not the season */
+    set_line(batting[3], 2026, OTHER, AAA, 1);
+    set_line(batting[4], 2024, CLUB, MLB, 1);
+    set_line(batting[5], 2025, 0, KBO, 1);
+    put16(batting[5], 0x34, -3);
+
+    line = pitching[0];
+    put16(line, 0x34, 33); line[0x4e] = 1;
+    put16(line, 0x3a, 28); put16(line, 0x3c, 41); put16(line, 0x42, 12);
+    put16(line, 0x46, 11);
+    line[0x4f] = 20; line[0x50] = 3; line[0x59] = 200; line[0x5e] = 2;
+    pitching_table[1] = NULL; /* an empty place */
+}
+
+static StudioReadonlyReply stats(int32_t first, int32_t second, uint32_t back)
+{
+    return ask((StudioReadonlyRequest){.command = STUDIO_READONLY_STATS,
+        .identity = status().identity,
+        .stats = {.seasons_back = back, .player_count = second ? 2 : 1,
+                  .player_ids = {first, second}}});
+}
+
+static void test_stats(void)
+{
+    static const int32_t bat[] = {140, 500, 400, 301, 30, 4, 200, 60, 90, 7, 5, 0};
+    static const int32_t pitch[] = {20, 3, 100, 28, 200, 12, 41, 2, 11, 0, 0, 0};
+    fresh_stats();
+    StudioReadonlyReply reply = stats(100, 106, 1);
+    CHECK(reply.code == STUDIO_READONLY_OK);
+    CHECK(reply.stats.league_id == MLB && reply.stats.current_season == 2026);
+    CHECK(reply.stats.season == 2025 && reply.stats.player_count == 2);
+    CHECK(reply.stats.players[0].position == 1 && reply.stats.players[1].position == 8);
+    CHECK(reply.stats.players[1].birth_date == 20000226);
+    CHECK(reply.stats.line_count == 3);
+    CHECK(reply.stats.lines[0].kind == STUDIO_READONLY_BATTING);
+    CHECK(memcmp(reply.stats.lines[0].counts, bat, sizeof bat) == 0);
+    CHECK(reply.stats.lines[0].team_id == CLUB && reply.stats.lines[0].level == 1);
+    CHECK(strcmp(reply.stats.lines[0].league_name, "Major League Baseball") == 0);
+    /* The KBO has no name here, and a damaged count arrives as it is. */
+    CHECK(reply.stats.lines[1].league_id == KBO && reply.stats.lines[1].team_id == 0);
+    CHECK(reply.stats.lines[1].league_name[0] == 0);
+    CHECK(reply.stats.lines[1].counts[STUDIO_BATTING_AB] == -3);
+    CHECK(reply.stats.lines[2].kind == STUDIO_READONLY_PITCHING);
+    CHECK(memcmp(reply.stats.lines[2].counts, pitch, sizeof pitch) == 0);
+
+    reply = stats(106, 100, 0); /* the current season, the other way round */
+    CHECK(reply.code == STUDIO_READONLY_OK && reply.stats.season == 2026);
+    CHECK(reply.stats.line_count == 1 && reply.stats.lines[0].player == 1);
+    CHECK(strcmp(reply.stats.lines[0].league_name, "International League") == 0);
+    CHECK(stats(100, 100, 1).stats.line_count == 6);
+
+    /* Not on the team: affiliate, retired, free agent, deleted, other club, nobody. */
+    static const int32_t others[] = {101, 102, 103, 104, 105, 107, 99, WIDE,
+                                     WIDE + 1, INT32_MAX};
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++)
+        CHECK(stats(100, others[i], 1).code == STUDIO_READONLY_NOT_ON_TEAM);
+
+    set_line_counts(0, 32);
+    CHECK(stats(100, 0, 1).stats.line_count == 31); /* one place is empty */
+    pitching_table[1] = pitching[1];
+    CHECK(stats(100, 0, 1).stats.line_count == STUDIO_READONLY_MAX_STATS_LINES);
+    set_line_counts(0, 33);
+    CHECK(stats(100, 0, 1).code == STUDIO_READONLY_TOO_MANY_LINES);
+
+    for (int i = 0; i < 8; i++) {
+        fresh_stats();
+        switch (i) {
+        case 0: set_line_counts(-1, 0); break;
+        case 1: set_line_counts(5001, 0); break;
+        case 2: put_pointer(player[0], 0x1348, NULL); break;
+        case 3: batting_table[2] = (void *)8; break;
+        case 4: wide_table[99] = (void *)8; break;
+        case 5: wide_table[99] = player[6]; break; /* another player's place */
+        case 6: put32(league[0], 0x4644, 0); break;
+        case 7: put_pointer(database, 0x28, NULL); break;
+        }
+        CHECK(stats(100, 0, 1).code == STUDIO_READONLY_PROVIDER_ERROR);
+    }
+}
+
+/* A game ends: the lines change, the date and with it the session do not. */
+static void test_stats_change(void)
+{
+    fresh_stats();
+    const StudioReadonlyIdentity before = status().identity;
+    CHECK(stats(100, 0, 1).stats.lines[0].counts[STUDIO_BATTING_H] == 301);
+    put16(batting[0], 0x36, 302);
+    CHECK(stats(100, 0, 1).stats.lines[0].counts[STUDIO_BATTING_H] == 302);
+    const StudioReadonlyIdentity after = status().identity;
+    CHECK(memcmp(&before, &after, sizeof before) == 0);
+
+    /* The old identity is of no use once the save is loaded again. */
+    reload();
+    CHECK(ask((StudioReadonlyRequest){.command = STUDIO_READONLY_STATS,
+              .identity = before,
+              .stats = {.player_count = 1, .player_ids = {100}}}).code !=
+          STUDIO_READONLY_OK);
+}
+
+static void test_stats_unchanged(void)
+{
+    static uint8_t before[sizeof player + sizeof batting + sizeof pitching];
+    static uint8_t after[sizeof before];
+    fresh_stats();
+    for (int i = 0; i < 2; i++) {
+        uint8_t *p = i ? after : before;
+        memcpy(p, player, sizeof player);
+        memcpy(p + sizeof player, batting, sizeof batting);
+        memcpy(p + sizeof player + sizeof batting, pitching, sizeof pitching);
+        CHECK(stats(100, 106, 1).code == STUDIO_READONLY_OK);
+    }
+    CHECK(memcmp(before, after, sizeof before) == 0);
+}
+
 static void test_unchanged(void)
 {
     static uint8_t before[sizeof database + sizeof world + sizeof manager +
@@ -833,6 +1007,9 @@ int main(void)
     test_known_half_day();
     test_watch_thread();
     test_unchanged();
+    test_stats();
+    test_stats_change();
+    test_stats_unchanged();
     studio_game_host_stop(&host);
     puts("studio game host: ok");
     return 0;
