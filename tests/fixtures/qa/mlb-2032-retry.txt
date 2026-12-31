@@ -1,0 +1,22 @@
+QA_LOADED designated copy=bullpen-qa-a native_monitor=1
+QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=1 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2032-01-01
+QA_PREP simulating copy: days=30 date=2032-01-31
+QA_PREP simulating copy: days=60 date=2032-03-01
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 84 game-simulated days, 2032-03-25
+QA_FOCUS players=354 changed=328
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=354
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2033 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2032-03-25 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2032-03-25 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2032-04-24 phase=2 W=13 L=13
+QA_SEASON_PROGRESS day=60 date=2032-05-24 phase=2 W=29 L=24
+QA_SEASON_RETRY date=2032-05-31 phase=2 native_return=0
+QA_ROSTER_REBUILD active_full=1
+QA_SEASON_STALLED date=2032-05-31 day=67 phase=2 W=32 L=28 native_return=0

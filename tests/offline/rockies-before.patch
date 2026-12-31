@@ -1,0 +1,116 @@
+--- a/src/planning/club_policy.h
++++ b/src/planning/club_policy.h
+@@ -42,9 +42,6 @@
+     double incentive=.18*(1-c.strength)+.20*(1-c.contention)
+         +.20*(1-c.flexibility)*club_unit(salary_relief/per_win);
+     double keep=c.contention+fmax(0,playoff-after)*3+fmax(0,lost_wins)*.3;
+-    // A redundant expiring player can fund a different position.
+-    if (lost_wins<=.05 && after>=playoff-.002 && salary_relief>0)
+-        incentive+=.35*club_unit(salary_relief/per_win);
+     return incentive>keep;
+ }
+ 
+@@ -74,10 +71,10 @@
+ static inline double trade_opportunity(ClubPolicy c,double before,double after,
+                                         double ps_before,double ps_after,double wins) {
+     double title=trade_title_value(before,after,c.flexibility,wins);
+-    if (!(wins>0 && ps_before>=0 && ps_after>=ps_before && ps_after<=1)) return title;
+-    double race=fmin(.60*wins,10*(ps_after-ps_before))*(.5+.5*c.flexibility);
++    if (!(wins>0 && ps_before>=0 && ps_after>ps_before && ps_after<=1)) return title;
++    double race=fmin(.45*wins,8*(ps_after-ps_before))*c.flexibility;
+     // A high-probability playoff club can still improve its October roster.
+-    double depth=.55*wins*c.contention*c.flexibility*club_unit((ps_after-.5)/.35);
++    double depth=.30*wins*c.contention*c.flexibility;
+     return fmax(title,fmax(race,depth));
+ }
+ 
+@@ -104,17 +101,12 @@
+                                    double room,double per_win,double playoff) {
+     if (!(games>0 && after>before && per_win>0 && room>0)) return 0;
+     double capacity=club_unit(room/per_win/12);
+-    double missing=fmax(0,fmin(after,games*.5)-before);
+     if (!season) {
+         double surplus=club_unit((room/per_win-6)/12);
+-        // A non-contender can still address today's below-average roster.
+-        // Use the larger incentive so race and rebuild credits never stack.
+-        double race=(after-before)*(.12*capacity+.32*surplus)*club_unit(playoff)*club_unit((room/per_win-4)/4);
+-        return fmax(race,missing*capacity*.35);
++        return (after-before)*(.12*capacity+.32*surplus)*club_unit(playoff)*club_unit((room/per_win-4)/4);
+     }
+-    // Value affordable years of coverage while rebuilding. Taper the
+-    // credit with forecast distance, even if later payroll appears empty.
+-    return missing*capacity*.35/sqrt((double)season);
++    double missing=fmax(0,fmin(after,games*.5)-before);
++    return missing*capacity*.20/season;
+ }
+ 
+ // A ready internal option with room to grow can cover multiple seasons.
+@@ -123,24 +115,3 @@
+     if (!(gain>0 && current>0 && age>0)) return 0;
+     return gain*(1+.25*club_unit((potential-current)/15)*club_unit((29-age)/5));
+ }
+-
+-// Expected replacement friction is proportional to unfilled playing time.
+-// A blocked incumbent gets no credit, even on an inexpensive contract.
+-static inline double continuity_credit(double lost,double added,int year,double room,double dpw) {
+-    if (!(lost>0 && added>0 && year>=0 && year<3 && room>0 && dpw>0)) return 0;
+-    return fmin(.45,.12*fmin(lost,added))*club_unit(room/(3*dpw))/(1+.5*year);
+-}
+-
+-// Release part of the emergency reserve as the season winds down.
+-// Never count a prorated salary as room for the full quote.
+-static inline double late_room(double room,double budget,double reserve,double fraction) {
+-    if (!(room>0 && budget>0 && reserve>=0 && fraction>0 && fraction<=1)) return 0;
+-    return fmax(0,room-budget*reserve*(.25+.75*fraction));
+-}
+-
+-// Reward closing a projected next-year deficit, not just adding years.
+-// Cap at a quarter win and never offset an immediate lineup loss.
+-static inline double bridge_credit(double games,double before,double after,double now) {
+-    if (!(games>0 && before>0 && before<games*.5 && after>before && now>=0)) return 0;
+-    return fmin(.25,.15*(fmin(after,games*.5)-before));
+-}
+--- a/src/planning/optimizer.c
++++ b/src/planning/optimizer.c
+@@ -55,11 +55,6 @@
+     double urgency=chance*club_unit(f->wk[k]);
+     double investment=investment_rate(room,durable,f->dpw,urgency);
+     double window=roster_window(f->G,before,after,k,room,f->dpw,chance);
+-    // A deep rebuilding roster deficit can coexist with unspent cash.
+-    // Value immediate help only up to .500 and only if future budgets fit.
+-    double deficit=fmax(0,fmin(after,.5*f->G)-before);
+-    if (!k && f->dpw>0)
+-        window+=.25*deficit*club_unit(durable/(8*f->dpw))*flexibility;
+     return flexibility*fmin(.5*(after-before),50*fmax(0,gain))+investment*(after-before)+window;
+ }
+ 
+@@ -111,9 +106,9 @@
+             bonus=market_bonus(f,k,before,w,room[k],durable);
+             // Replacing a core player on the open market is uncertain.
+             // Credit only irreplaceable wins, never merely a familiar name.
+-            if (renewal && k<3 && w>before) {
++            if (renewal && k<2 && w>before) {
+                 double lost=w-projected_wins(plan,without_renewals,k);
+-                bonus+=continuity_credit(lost,w-before,k,room[k],f->dpw);
++                bonus+=fmin(.35,.15*fmax(0,fmin(lost,w-before)-1));
+             }
+         }
+         s += season_value(w - plan->funds->G / 2 + bonus, plan->funds->dpw, plan->funds->wk[k], cost[k], k);
+--- a/tests/offline/season.c
++++ b/tests/offline/season.c
+@@ -77,7 +77,6 @@
+     TPolicy policy={.lambda=c.downside,.tail_share=.1,.loss_limit=1000,.max_gap=1000};
+     TStats s=tp_stats(samples,NULL,512,.1,&policy);
+     s.lo+=trade_opportunity(c,x[4]*october_series(162,x[2],x[3]),x[5]*october_series(162,x[2],x[3]+x[6]),x[4],x[5],x[6]);
+-    if (x[7]>0) s.lo+=bridge_credit(162,x[7],x[8],x[6]);
+     return tp_decide(&s,&policy,1,.1,true,NULL)==TD_ACCEPT;
+ }
+ double gap(double *x) {
+@@ -91,7 +90,3 @@
+ double succession(double *x) {
+     return succession_gain(x[0],x[1],x[2],x[3]);
+ }
+-
+-double late_cash(double *x) {
+-    return late_room(x[0],x[1],x[2],x[3]);
+-}

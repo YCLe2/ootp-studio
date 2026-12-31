@@ -1,0 +1,131 @@
+﻿함수,구현위치,첫화면설계,판단근거,앱·UI·통신_문자열참조
+age_profiles,src/evaluation/outcomes.m:182,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roster.m
+club_abbr,src/club.c:47,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hover.m
+team_funds,src/lookup.c:31,재설계,g_room이 forget_fn으로 게임 예산 캐시 초기화,src/ui/Shell.m src/ui/Status.m
+club_games,src/club.c:74,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/League.m src/ui/News.m src/ui/Season.m src/ui/Shell.m
+club_league,src/lookup.c:24,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m src/ui/Shell.m src/ui/Status.m
+club_leagues,src/lookup.c:32,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Shell.m
+club_lines,src/club.c:92,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Deal.m src/ui/Hub.m src/ui/Ideas.m src/ui/League.m src/ui/Lists.m src/ui/Profile.m src/ui/Season.m src/ui/Shell.m
+club_list,src/club.c:239,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m src/ui/Hub.m src/ui/League.m src/ui/Lists.m src/ui/Market.m src/ui/News.m src/ui/Season.m src/ui/Shell.m
+club_logo,src/lookup.c:30,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Shell.m
+club_nick,src/lookup.c:29,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui.m
+club_park,src/club.c:114,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Shell.m
+club_sample,src/club.c:242,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Lists.m
+club_season,src/club.c:60,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/League.m src/ui/Lists.m src/ui/Shell.m
+club_view,src/club.c:156,재설계,기존 UI 전역 선택 또는 비동기 작업·결과 상태 변경,src/ui/Shell.m
+club_viewed,src/club.c:157,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m src/ui/League.m src/ui/Lists.m src/ui/Season.m
+core_uuid,src/core.c:66,조건부 조회,UUID 문자열만 반환. 미등록 빌드는 여기서 중단,src/ui/Status.m
+g_context_problem,src/game.c:136,조건부 조회,승인된 빌드에서만 로딩·모드 실패 사유 조회,src/ui/Camp.m src/ui/Contracts.m src/ui/Depth.m src/ui/Lists.m src/ui/Players.m src/ui/Roles.m src/ui/Roster.m src/ui/Shell.m src/ui/Status.m src/ui/Stove.m src/ui/Trade.m
+g_date,src/game.c:331,조건부 조회,동일한 단일 세션 안에서만 조회. 0과 미연결 구별,src/ui/Hub.m src/ui/Ideas.m src/ui/News.m src/ui/Profile.m src/ui/Roster.m src/ui/Shell.m src/ui/Status.m
+g_league_editor,src/game.c:171,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/remote/bridge.m src/ui.m src/ui/Profile.m src/ui/Stove.m
+g_league_name,src/game.c:198,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Shell.m src/ui/Status.m
+g_league_season,src/game.c:363,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m
+g_mode,src/game.c:149,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Status.m
+g_my_team,src/game.c:151,조건부 조회,동일한 단일 세션 안에서만 조회. 0과 미연결 구별,src/remote/bridge.m src/ui.m src/ui/Additions.m src/ui/League.m src/ui/Lists.m src/ui/News.m src/ui/Players.m src/ui/Roles.m src/ui/Season.m src/ui/Shell.m src/ui/Status.m src/ui/Team.m
+g_save_raw,src/game.c:223,재설계,저장 이름은 고유 세이브 ID가 아님. 로드 세대와 분리,src/ui.m src/ui/Camp.m src/ui/Contracts.m src/ui/History.m src/ui/Hub.m src/ui/Players.m src/ui/Season.m src/ui/Shell.m src/ui/Status.m src/ui/Stove.m src/ui/Team.m src/ui/Trade.m
+g_solo_db,src/game.c:125,조건부 조회,온라인·PT·구단·세이브 검사. 원시 주소 반환 대신 내부에서만 판정,src/remote/bridge.m src/ui.m src/ui/Camp.m src/ui/Compare.m src/ui/Contracts.m src/ui/Deal.m src/ui/Depth.m src/ui/Fa.m src/ui/History.m src/ui/Hover.m src/ui/Hub.m src/ui/Ideas.m src/ui/League.m src/ui/Lists.m src/ui/Market.m src/ui/Money.m src/ui/News.m src/ui/Players.m src/ui/Profile.m src/ui/Roles.m src/ui/Room.m src/ui/Roster.m src/ui/Run.m src/ui/Season.m src/ui/Shell.m src/ui/Status.m src/ui/Stove.m src/ui/Trade.m
+league_now,src/league_now.c:62,재설계,리그 보정과 로그. stove_warm은 학습과 기록도 유발 가능,src/ui/Shell.m
+league_rules,src/rules.m:34,재설계,규칙 이력 파일을 기록할 수 있음,src/ui.m
+g_team_name,src/game.c:288,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui.m
+hub_arms,src/hub.c:52,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m src/ui/Season.m
+hub_bats,src/hub.c:34,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m src/ui/Season.m
+hub_coaches,src/hub.c:184,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_farm,src/hub.c:107,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_farm_ai,src/hub.c:132,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_farm_apply,src/hub.c:135,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Hub.m
+hub_farm_clubs,src/hub.c:79,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_guard,src/hub.c:156,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_milestones,src/hub.c:292,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_rookie,src/hub.c:273,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+hub_staff,src/hub.c:221,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+lab_observations,src/evaluation/outcomes.m:73,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Camp.m
+lookup_players,src/lookup.c:6,재설계,세션 확인 필수. lookup_players는 팀 0 오분류 재현. 이름 조회에 네이티브 함수 포함,src/ui.m
+photo_large,src/photo.c:84,제외,기존 상세 화면·이미지 처리. 최소 조회에 불필요,src/ui/Draw.m
+player_bars,src/lookup.c:18,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m src/ui/Hover.m
+player_facts,src/lookup.c:19,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m src/ui/Hover.m src/ui/Players.m
+player_name,src/lookup.c:17,재설계,세션 확인 필수. lookup_players는 팀 0 오분류 재현. 이름 조회에 네이티브 함수 포함,src/ui/League.m
+profile_brief,src/profile.c:305,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m src/ui/Hover.m
+profile_read,src/profile.c:352,재설계,프로필 상세 로그에 선수 정보 출력,src/ui/Profile.m
+profile_records,src/profile.c:351,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m src/ui/Hover.m
+profile_sample,src/profile.c:361,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m src/ui/Hover.m src/ui/Profile.m
+profile_scale,src/profile.c:52,재설계,기존 UI 전역 선택 또는 비동기 작업·결과 상태 변경,src/ui/Shell.m
+recommendations_show,src/evaluation/recommendations.m:18,제외,기존 상세 화면·이미지 처리. 최소 조회에 불필요,src/ui/Additions.m src/ui/Stove.m
+record_forecast,src/record.m:211,제외,설정·기록·추적 변경 경로,src/ui/Stove.m
+record_homegrown,src/record.m:308,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Depth.m
+record_roster_forecast,src/record.m:214,제외,설정·기록·추적 변경 경로,src/ui/Stove.m
+record_route_kr,src/record.m:306,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Depth.m
+record_route_weights,src/record.m:174,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roster.m
+roles_analyze,src/roles.m:934,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m src/ui/Roles.m
+roles_apply_club,src/roles.m:937,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Roles.m
+roles_apply_players,src/roles.m:935,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Roles.m
+roles_apply_team,src/roles.m:936,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Roles.m
+roles_lock_get,src/roles.m:518,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roles.m
+roles_lock_set,src/roles.m:539,제외,설정·기록·추적 변경 경로,src/ui/Roles.m
+roles_spot_get,src/roles.m:523,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roles.m
+roles_spot_set,src/roles.m:545,제외,설정·기록·추적 변경 경로,src/ui/Roles.m
+roster_buy,src/roster.c:404,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m src/ui/Roster.m
+roster_control,src/roster.c:191,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m src/ui/Hub.m src/ui/Roster.m
+roster_fa_preview,src/roster.c:239,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roster.m
+roster_option_snapshot,src/roster.c:489,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m
+roster_rule5,src/roster.c:338,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m src/ui/Roster.m
+roster_rule5_apply,src/roster.c:353,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Roster.m
+roster_status,src/roster.c:134,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Status.m
+rule5_groups,src/evaluation/outcomes.m:166,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roster.m
+store_directory,src/store.m:23,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Status.m
+store_global,src/store.m:309,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Status.m
+store_history_json,src/store.m:395,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/History.m
+store_options,src/store.m:273,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Contracts.m src/ui/Hub.m src/ui/Season.m src/ui/Stove.m src/ui/Trade.m
+store_player,src/store.m:243,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Players.m
+store_players,src/store.m:332,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/History.m src/ui/Players.m
+store_remove_player,src/store.m:321,제외,설정·기록·추적 변경 경로,src/ui/Players.m
+store_remove_team,src/store.m:351,제외,설정·기록·추적 변경 경로,src/ui/Team.m
+store_set_global,src/store.m:367,제외,설정·기록·추적 변경 경로,src/ui/Status.m
+store_set_options,src/store.m:360,제외,설정·기록·추적 변경 경로,src/ui/Contracts.m src/ui/Hub.m src/ui/Stove.m src/ui/Trade.m
+store_set_player,src/store.m:314,제외,설정·기록·추적 변경 경로,src/ui/Players.m
+store_set_team,src/store.m:341,제외,설정·기록·추적 변경 경로,src/ui/Team.m
+store_team_rules,src/store.m:264,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Team.m
+store_trade_policy_default,src/store.m:28,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+stove_addition_roster,src/stove.m:4153,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Additions.m
+stove_camp,src/stove.m:3922,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Camp.m src/ui/Profile.m
+stove_iafa,src/stove.m:4141,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Stove.m
+scout_look,src/hub.c:265,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Compare.m
+stove_market_revision,src/stove.m:1806,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Stove.m
+stove_projected_wins,src/stove.m:4127,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Stove.m
+stove_revision,src/stove.m:1826,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Stove.m
+season_start,src/season.c:199,제외,자동 진행 및 모니터링,src/ui/Run.m
+season_stop,src/season.c:216,제외,자동 진행 및 모니터링,src/ui/Run.m src/ui/Shell.m
+season_status,src/season.c:217,제외,자동 진행 및 모니터링,src/ui/Run.m src/ui/Shell.m
+season_events,src/season.c:218,제외,자동 진행 및 모니터링,src/ui/Run.m
+play_report,src/evaluation/playlog.c:263,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Run.m
+stove_stopgap,src/stove.m:4055,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Depth.m
+stove_warm,src/stove.m:1368,재설계,리그 보정과 로그. stove_warm은 학습과 기록도 유발 가능,src/ui/Shell.m
+stove_trade_projection,src/stove.m:3545,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Packages.m
+trade_backtest_text,src/trade.m:715,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+trade_fixed_policy,src/trade.m:82,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+trade_log_json,src/planning/journal.m:62,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+trade_philosophy,src/trade.m:117,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+trade_policy_version,src/trade.m:219,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Trade.m
+trade_resume,src/trade.m:458,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Trade.m
+trade_ask,src/asks.c:147,제외,거래 평가 중 임시 상태 변경 가능. 제안 전송과 별개,src/ui/Profile.m
+trade_snapshot_prices,src/trade.m:907,제외,거래 평가 중 임시 상태 변경 가능. 제안 전송과 별개,src/ui/Additions.m
+validated_probability,src/evaluation/calibration.m:65,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Roster.m
+bridge_pulse,src/remote/bridge.m:9,재설계,사진 알림 소비 및 DB 주소 노출,src/remote/bridge.m src/remote/client.m
+bridge_feature,src/remote/bridge.m:14,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/remote/bridge.m src/remote/client.m
+bridge_forecast_history,src/remote/bridge.m:19,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/remote/bridge.m src/remote/client.m
+bridge_offer_watch,src/remote/bridge.m:20,제외,설정·기록·추적 변경 경로,src/remote/bridge.m src/remote/client.m
+bridge_stove_start,src/remote/bridge.m:26,재설계,기존 UI 전역 선택 또는 비동기 작업·결과 상태 변경,src/remote/bridge.m src/remote/client.m
+bridge_stove_result,src/remote/bridge.m:36,재설계,기존 UI 전역 선택 또는 비동기 작업·결과 상태 변경,src/remote/bridge.m src/remote/client.m
+vote_races,src/votes.c:48,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Hub.m
+stove_lab,src/stove.m:3856,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Camp.m
+trade_deal,src/asks.c:165,제외,거래 평가 중 임시 상태 변경 가능. 제안 전송과 별개,src/ui/Deal.m
+trade_ideas,src/asks.c:218,제외,거래 평가 중 임시 상태 변경 가능. 제안 전송과 별개,src/ui/Ideas.m
+trade_send,src/trade.m:690,제외,게임 적용·전송 또는 거래 처리 경로,src/ui/Ideas.m
+club_org,src/club.c:240,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Deal.m
+office_money,src/office.c:80,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Money.m
+office_men,src/office.c:60,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Money.m
+office_market,src/office.c:66,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Money.m
+office_luck,src/office.c:90,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Market.m
+office_room,src/office.c:114,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Room.m
+fa_market,src/fa.c:187,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Fa.m
+fa_stand_ins,src/fa.c:189,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Fa.m
+tcr_men,src/fa.c:194,보류,최소 화면 범위 밖. 하위 함수 검증 전 호출 금지,src/ui/Fa.m

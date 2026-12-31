@@ -1,0 +1,179 @@
+--- a/src/planning/club_policy.h
++++ b/src/planning/club_policy.h
+@@ -58,36 +58,3 @@
+     // receives less premium for buying, but still counts lost chances.
+     return fmax(-limit,fmin(limit,swing))*(swing>0 ? club_unit(flexibility) : 1);
+ }
+-
+-// Express uncommitted cash in market wins, not just a fraction of payroll.
+-// The weakest of the next three budgets limits the discretionary premium.
+-static inline double investment_rate(double room,double durable,double per_win,double contention) {
+-    if (!(per_win>0 && room>0 && durable>0)) return 0;
+-    double capacity=club_unit((fmin(room,durable)/per_win-4)/12);
+-    return .35*capacity*club_unit(contention);
+-}
+-
+-// Credit the race for a playoff berth without counting the title bonus twice.
+-static inline double trade_opportunity(ClubPolicy c,double before,double after,
+-                                        double ps_before,double ps_after,double wins) {
+-    double title=trade_title_value(before,after,c.flexibility,wins);
+-    if (!(wins>0 && ps_before>=0 && ps_after>ps_before && ps_after<=1)) return title;
+-    double race=fmin(.45*wins,8*(ps_after-ps_before))*c.flexibility;
+-    return fmax(title,race);
+-}
+-
+-// Annual quote must still fit in full. Only value the short-season share
+-// for a prorated deal. Surface break-even cost when full pay is too high.
+-static inline double gap_limit(ClubPolicy c,double gain,double per_win,double fraction) {
+-    return fmax(0,gap_value(c,gain,per_win,fraction,0));
+-}
+-
+-// A competing offer can use part of the advantage over the next-best
+-// plan. Split residual money across simultaneous bids, including future years.
+-static inline double bid_step(double price,int years,double marginal,double free_share,
+-                              double budget,double room,double per_win,double tax,bool own) {
+-    if (!(price>0 && years>0 && marginal>0 && free_share>0 && budget>0 && per_win>0)) return 0;
+-    double capacity=club_unit(room/(12*per_win));
+-    double fraction=.15+.35*capacity+(own?.10:0);
+-    return fmin(free_share,fmin(.25*price,fraction*marginal/(years*(1+fmax(0,tax)))));
+-}
+--- a/src/planning/optimizer.h
++++ b/src/planning/optimizer.h
+@@ -64,7 +64,6 @@
+     WarEntry cache[WAR_CACHE];
+ } PlanJob;
+ PlanJob *plan_copy(const PlanView *source);
+-int plan_competing_bid(const PlanJob *,int index,double marginal,int ceiling);
+ bool plan_solve(PlanJob *job);
+ void plan_lineups(PlanJob *job);
+ bool plan_shortlist(PlanJob *job);
+--- a/src/planning/optimizer.c
++++ b/src/planning/optimizer.c
+@@ -43,33 +43,26 @@
+     return enter*october_series(f->G,f->line,wins);
+ }
+ 
+-// Compare external and returning free agents against the same controlled roster. A redundant
++// Compare the entire FA class with the same internal decisions. A redundant
+ // signing cannot earn another bonus for wins already supplied by a teammate.
+-static double market_bonus(const Ctx *f,int k,double before,double after,double room,double durable) {
++static double market_bonus(const Ctx *f,int k,double before,double after,double room) {
+     if (!(after>before && f->budget>0 && room>0)) return 0;
+     double flexibility=fmin(1,room/(.25*f->budget));
+     double gain=plan_title_chance(f,after)-plan_title_chance(f,before);
+     // One point of title probability is worth up to half a win. Cap the
+     // premium at 50% of the incremental wins, even in a short season.
+-    double chance=ncdf((after-f->line)/sqrt(.25*f->G));
+-    double urgency=chance*club_unit(f->wk[k]);
+-    double investment=investment_rate(room,durable,f->dpw,urgency);
+-    return flexibility*fmin(.5*(after-before),50*fmax(0,gain))+investment*(after-before);
++    return flexibility*fmin(.5*(after-before),50*fmax(0,gain));
+ }
+ 
+ double plan_evaluate(const PlanView *plan, const uint8_t *sel, double wins[HY], long long cost_out[HY]) {
+-    uint8_t controlled[MAXI]={0},without_renewals[MAXI]={0};
+-    long long market[HY]={0};
+-    bool renewal=false;
++    uint8_t internal[MAXI]={0};
++    long long external[HY]={0};
+     long long cost[HY] = { 0 }; double s = 0, variance = 0;
+     for (int i = 0; i < plan->options; i++) if (sel[i]) {
+         for (int k = 0; k < HY; k++) cost[k] += plan->items[i].cost[k];
+-        int type=plan->items[i].type;
+-        if (type==IT_SIGN || type==IT_RESIGN) {
+-            for (int k=0;k<HY;k++) market[k]+=plan->items[i].cost[k];
+-        } else controlled[i]=1;
+-        if (type==IT_RESIGN) renewal=true;
+-        else without_renewals[i]=1;
++        if (plan->items[i].type==IT_SIGN) {
++            for (int k=0;k<HY;k++) external[k]+=plan->items[i].cost[k];
++        } else internal[i]=1;
+         s += plan->items[i].beyond_value - plan->items[i].beyond_cost;
+         // Same player's seasons are correlated. Existing roster risk cancels
+         // against the no-deal baseline, only newly acquired seasons enter.
+@@ -89,26 +82,15 @@
+     // the game checks each offer's salary against the room left in the current budget
+     long long on = plan_offers(plan, sel);
+     if (on > 0 && on > plan->funds->room0) return -INFINITY;
+-    const Ctx *f=plan->funds;
+-    double room[HY],durable=f->room0-plan_offers(plan,controlled);
+-    for (int k=0;k<HY;k++) {
+-        room[k]=f->budget-f->reserve-f->committed[k]-(cost[k]-market[k]);
+-        if (k==0) room[k]=fmin(room[k],durable);
+-        if (k<3) durable=fmin(durable,room[k]);
+-    }
+     for (int k = 0; k < HY; k++) {
+         double w=projected_wins(plan,sel,k);
+         if (wins) wins[k] = w;
++        const Ctx *f=plan->funds;
+         double bonus=0;
+-        if (market[k]>0 && f->line>0) {
+-            double before=projected_wins(plan,controlled,k);
+-            bonus=market_bonus(f,k,before,w,room[k],durable);
+-            // Replacing a core player on the open market is uncertain.
+-            // Credit only irreplaceable wins, never merely a familiar name.
+-            if (renewal && k<2 && w>before) {
+-                double lost=w-projected_wins(plan,without_renewals,k);
+-                bonus+=fmin(.35,.15*fmax(0,fmin(lost,w-before)-1));
+-            }
++        if (external[k]>0 && f->line>0) {
++            double room=f->budget-f->reserve-f->committed[k]-(cost[k]-external[k]);
++            if (!k) room=fmin(room,f->room0-plan_offers(plan,internal));
++            bonus=market_bonus(f,k,projected_wins(plan,internal,k),w,room);
+         }
+         s += season_value(w - plan->funds->G / 2 + bonus, plan->funds->dpw, plan->funds->wk[k], cost[k], k);
+         if (plan->funds->tax_rate > 0) { double over = plan->funds->committed[k] + cost[k] - plan->funds->tax_line; if (over > 0) s -= plan->funds->tax_rate * over; }
+@@ -238,26 +220,6 @@
+     return original.aav+low*unit;
+ }
+ 
+-int plan_competing_bid(const PlanJob *j,int index,double marginal,int ceiling) {
+-    const Item *it=&j->items[index];
+-    if (it->st || it->later || it->topt || it->years>HY || !j->selected[index] ||
+-        (it->type!=IT_SIGN && it->type!=IT_RESIGN) || ceiling<=it->aav) return it->aav;
+-    const Ctx *f=&j->funds;
+-    double room=f->room0-plan_offers(&j->view,j->selected);
+-    double share=room;
+-    for (int k=0;k<it->years;k++) {
+-        double simultaneous=0;
+-        for (int b=0;b<j->view.options;b++) if (j->selected[b] &&
+-             (j->items[b].type==IT_SIGN || j->items[b].type==IT_RESIGN))
+-            simultaneous+=fmax(0,j->items[b].cost[k]);
+-        double left=f->budget-f->reserve-f->committed[k]-j->best.cost[k];
+-        if (!k) left=fmin(left,room);
+-        share=fmin(share,left*it->aav/fmax(it->aav,simultaneous));
+-    }
+-    double step=bid_step(it->aav,it->years,marginal,share,f->budget,room,f->dpw,f->tax_rate,it->type==IT_RESIGN);
+-    return (int)fmin(ceiling,it->aav+floor(step/50000)*50000);
+-}
+-
+ static bool summarize(PlanJob *j,const uint8_t *sel,PlanResult *result) {
+     result->score=plan_evaluate(&j->view,sel,result->wins,result->cost);
+     return isfinite(result->score);
+--- a/tests/offline/season.c
++++ b/tests/offline/season.c
+@@ -62,7 +62,7 @@
+         double without=money[11]?j->alternative[j->items[i].group].score:plan_evaluate(&j->view,j->selected,NULL,NULL);
+         j->selected[i]=1;
+         premium[n]=(score-without)/1e6;
+-        result[4+n]=plan_competing_bid(j,i,score-without,j->ceiling[i])/1e6;
++        result[4+n]=0;
+         chosen[n++]=j->players[j->items[i].u].id;
+     }
+     free(j);
+@@ -76,14 +76,10 @@
+     ClubPolicy c=club_policy(x[0],x[1],162,x[2],x[3],x[4]);
+     TPolicy policy={.lambda=c.downside,.tail_share=.1,.loss_limit=1000,.max_gap=1000};
+     TStats s=tp_stats(samples,NULL,512,.1,&policy);
+-    s.lo+=trade_opportunity(c,x[4]*october_series(162,x[2],x[3]),x[5]*october_series(162,x[2],x[3]+x[6]),x[4],x[5],x[6]);
++    s.lo+=trade_title_value(x[4]*october_series(162,x[2],x[3]),x[5]*october_series(162,x[2],x[3]+x[6]),c.flexibility,x[6]);
+     return tp_decide(&s,&policy,1,.1,true,NULL)==TD_ACCEPT;
+ }
+ double gap(double *x) {
+     ClubPolicy c=club_policy(x[0],x[1],162,x[2],x[3],x[4]);
+     return gap_value(c,x[6],8,x[5],x[7]);
+ }
+-double late_gap(double *x) {
+-    ClubPolicy c=club_policy(x[0],x[1],162,x[2],x[3],x[4]);
+-    return gap_limit(c,x[6],8,x[5])-x[7]*x[5];
+-}

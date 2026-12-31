@@ -1,0 +1,5 @@
+과거 자동 시즌 시험 전용. Studio의 빌드와 검증에 사용하지 않는다.
+tests/check-offline.sh는 패치가 적용되는지만 검사한다.
+임시 복사본에서 패치는 적용되나 컴파일은 실패한다.
+현재 없는 minor_auto_fn, make_active_fn, roles_apply_after_moves 및 SaveOptions.pen_rotate 등을 참조한다.
+기존 실험 재현을 위해 남겨 둔다. 실제 세이브에서 실행하지 않는다.

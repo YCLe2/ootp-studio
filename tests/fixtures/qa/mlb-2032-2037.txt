@@ -1,0 +1,184 @@
+QA_LOADED designated copy=bullpen-qa-a native_monitor=1
+QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=1 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2032-01-01
+QA_PREP simulating copy: days=30 date=2032-01-31
+QA_PREP simulating copy: days=60 date=2032-03-01
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 84 game-simulated days, 2032-03-25
+QA_FOCUS players=347 changed=327
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=347
+QA_COMPARE ready=1 sets=3
+QA_CACHE hit=1
+QA_SAVED year=2033 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2032-03-25 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2032-03-25 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2032-04-24 phase=2 W=14 L=12
+QA_SEASON_PROGRESS day=60 date=2032-05-24 phase=2 W=30 L=23
+QA_WAIT date=2032-05-31 message=Greg Johnson has announced that they set their team focus from 'Neutral' to 'Win Now!'
+QA_NOTICE date=2032-05-31
+QA_RESUME date=2032-05-31
+QA_SEASON_PROGRESS day=90 date=2032-06-23 phase=2 W=47 L=33
+QA_SEASON_PROGRESS day=120 date=2032-07-23 phase=2 W=60 L=45
+QA_SEASON_PROGRESS day=150 date=2032-08-22 phase=2 W=78 L=53
+QA_SEASON_PROGRESS day=180 date=2032-09-21 phase=2 W=96 L=60
+QA_SEASON_REGULAR_DONE date=2032-09-27 phase=3 W=99 L=63 newly_played=162
+QA_RULE5 candidates=56
+QA_SEASON_PROGRESS day=210 date=2032-10-21 phase=3 W=99 L=63
+QA_WAIT date=2032-10-26 message=The season is over! Your season score this year is 851. What a fantastic score! You can be proud, Jim.
+QA_NOTICE date=2032-10-26
+QA_RESUME date=2032-10-26
+QA_SEASON_RESULT status=PASS date=2032-10-26 final_phase=4 days=215 scheduled=162 newly_played=162 W=99 L=63 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2032-10-26
+QA_PREP simulating copy: days=30 date=2032-11-25
+QA_PREP simulating copy: days=60 date=2032-12-25
+QA_PREP simulating copy: days=90 date=2033-01-24
+QA_PREP simulating copy: days=120 date=2033-02-23
+QA_PREP simulating copy: days=150 date=2033-03-25
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 156 game-simulated days, 2033-03-31
+QA_FOCUS players=342 changed=321
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=342
+QA_COMPARE ready=1 sets=3
+QA_CACHE hit=1
+QA_SAVED year=2034 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2033-03-31 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2033-03-31 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2033-04-30 phase=2 W=15 L=11
+QA_SEASON_PROGRESS day=60 date=2033-05-30 phase=2 W=27 L=26
+QA_SEASON_PROGRESS day=90 date=2033-06-29 phase=2 W=36 L=44
+QA_SEASON_PROGRESS day=120 date=2033-07-29 phase=2 W=55 L=50
+QA_SEASON_PROGRESS day=150 date=2033-08-28 phase=2 W=73 L=58
+QA_SEASON_PROGRESS day=180 date=2033-09-27 phase=2 W=92 L=64
+QA_SEASON_REGULAR_DONE date=2033-10-04 phase=3 W=96 L=66 newly_played=162
+QA_RULE5 candidates=63
+QA_SEASON_PROGRESS day=210 date=2033-10-27 phase=3 W=96 L=66
+QA_WAIT date=2033-11-03 message=The season is over! Your season score this year is 928. This is an astronomical score, you are an OOTP genius, Jim!
+QA_NOTICE date=2033-11-03
+QA_RESUME date=2033-11-03
+QA_SEASON_RESULT status=PASS date=2033-11-03 final_phase=4 days=217 scheduled=162 newly_played=162 W=96 L=66 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2033-11-03
+QA_PREP simulating copy: days=30 date=2033-12-03
+QA_PREP simulating copy: days=60 date=2034-01-02
+QA_PREP simulating copy: days=90 date=2034-02-01
+QA_PREP simulating copy: days=120 date=2034-03-03
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 147 game-simulated days, 2034-03-30
+QA_FOCUS players=350 changed=335
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=350
+QA_COMPARE ready=1 sets=3
+QA_CACHE hit=1
+QA_SAVED year=2035 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2034-03-30 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2034-03-30 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2034-04-29 phase=2 W=13 L=13
+QA_SEASON_PROGRESS day=60 date=2034-05-29 phase=2 W=26 L=27
+QA_SEASON_PROGRESS day=90 date=2034-06-28 phase=2 W=42 L=38
+QA_SEASON_PROGRESS day=120 date=2034-07-28 phase=2 W=56 L=49
+QA_SEASON_PROGRESS day=150 date=2034-08-27 phase=2 W=73 L=58
+QA_SEASON_PROGRESS day=180 date=2034-09-26 phase=2 W=89 L=67
+QA_SEASON_REGULAR_DONE date=2034-10-02 phase=3 W=92 L=70 newly_played=162
+QA_RULE5 candidates=52
+QA_SEASON_PROGRESS day=210 date=2034-10-26 phase=3 W=92 L=70
+QA_WAIT date=2034-10-31 message=The season is over! Your season score this year is 868. What a fantastic score! You can be proud, Jim.
+QA_NOTICE date=2034-10-31
+QA_RESUME date=2034-10-31
+QA_SEASON_RESULT status=PASS date=2034-10-31 final_phase=4 days=215 scheduled=162 newly_played=162 W=92 L=70 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2034-10-31
+QA_PREP simulating copy: days=30 date=2034-11-30
+QA_PREP simulating copy: days=60 date=2034-12-30
+QA_PREP simulating copy: days=90 date=2035-01-29
+QA_PREP simulating copy: days=120 date=2035-02-28
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 149 game-simulated days, 2035-03-29
+QA_FOCUS players=357 changed=346
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=357
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2036 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2035-03-29 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2035-03-29 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2035-04-28 phase=2 W=15 L=11
+QA_SEASON_PROGRESS day=60 date=2035-05-28 phase=2 W=29 L=23
+QA_SEASON_PROGRESS day=90 date=2035-06-27 phase=2 W=46 L=34
+QA_SEASON_PROGRESS day=120 date=2035-07-27 phase=2 W=63 L=42
+QA_SEASON_PROGRESS day=150 date=2035-08-26 phase=2 W=78 L=53
+QA_SEASON_PROGRESS day=180 date=2035-09-25 phase=2 W=93 L=63
+QA_SEASON_REGULAR_DONE date=2035-10-01 phase=3 W=97 L=65 newly_played=162
+QA_RULE5 candidates=49
+QA_SEASON_PROGRESS day=210 date=2035-10-25 phase=3 W=97 L=65
+QA_WAIT date=2035-10-31 message=The season is over! Your season score this year is 830. What a fantastic score! You can be proud, Jim.
+QA_NOTICE date=2035-10-31
+QA_RESUME date=2035-10-31
+QA_SEASON_RESULT status=PASS date=2035-10-31 final_phase=4 days=216 scheduled=162 newly_played=162 W=97 L=65 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2035-10-31
+QA_PREP simulating copy: days=30 date=2035-11-30
+QA_PREP simulating copy: days=60 date=2035-12-30
+QA_PREP simulating copy: days=90 date=2036-01-29
+QA_PREP simulating copy: days=120 date=2036-02-28
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 148 game-simulated days, 2036-03-27
+QA_FOCUS players=355 changed=339
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=355
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2037 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2036-03-27 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2036-03-27 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2036-04-26 phase=2 W=14 L=12
+QA_SEASON_PROGRESS day=60 date=2036-05-26 phase=2 W=28 L=25
+QA_SEASON_PROGRESS day=90 date=2036-06-25 phase=2 W=45 L=35
+QA_SEASON_PROGRESS day=120 date=2036-07-25 phase=2 W=55 L=50
+QA_SEASON_PROGRESS day=150 date=2036-08-24 phase=2 W=76 L=55
+QA_SEASON_PROGRESS day=180 date=2036-09-23 phase=2 W=90 L=66
+QA_SEASON_REGULAR_DONE date=2036-09-29 phase=3 W=94 L=68 newly_played=162
+QA_RULE5 candidates=62
+QA_SEASON_PROGRESS day=210 date=2036-10-23 phase=3 W=94 L=68
+QA_WAIT date=2036-11-01 message=Congratulations, you have won it all! You and your players join the immortals in the 메이저리그 Champions section. Well done, Jim!
+QA_NOTICE date=2036-11-01
+QA_RESUME date=2036-11-01
+QA_SEASON_RESULT status=PASS date=2036-11-01 final_phase=4 days=219 scheduled=162 newly_played=162 W=94 L=68 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2036-11-01
+QA_PREP simulating copy: days=30 date=2036-12-01
+QA_PREP simulating copy: days=60 date=2036-12-31
+QA_PREP simulating copy: days=90 date=2037-01-30
+QA_PREP simulating copy: days=120 date=2037-03-01
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 145 game-simulated days, 2037-03-26
+QA_FOCUS players=368 changed=359
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=368
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2038 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2037-03-26 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2037-03-26 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2037-04-25 phase=2 W=14 L=12
+QA_SEASON_PROGRESS day=60 date=2037-05-25 phase=2 W=31 L=22
+QA_SEASON_PROGRESS day=90 date=2037-06-24 phase=2 W=45 L=35
+QA_SEASON_PROGRESS day=120 date=2037-07-24 phase=2 W=56 L=49
+QA_SEASON_PROGRESS day=150 date=2037-08-23 phase=2 W=70 L=61
+QA_SEASON_PROGRESS day=180 date=2037-09-22 phase=2 W=84 L=72
+QA_SEASON_REGULAR_DONE date=2037-09-28 phase=3 W=87 L=75 newly_played=162
+QA_RULE5 candidates=50
+QA_SEASON_PROGRESS day=210 date=2037-10-22 phase=3 W=87 L=75
+QA_WAIT date=2037-10-30 message=The season is over! Your season score this year is 459. This is an average score, Jim.
+QA_NOTICE date=2037-10-30
+QA_RESUME date=2037-10-30
+QA_SEASON_RESULT status=PASS date=2037-10-30 final_phase=4 days=218 scheduled=162 newly_played=162 W=87 L=75 delegated_days=0

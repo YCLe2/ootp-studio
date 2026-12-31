@@ -1,0 +1,26 @@
+#!/bin/bash
+# No Steam, game, installer or save access. The optional full pass rebuilds
+# the editor locally and loads it in a standalone test process.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+    ""|--full) ;;
+    *) echo "usage: bash tests/check-offline.sh [--full]" >&2; exit 2 ;;
+esac
+(
+    studio_tmp=$(mktemp -d)
+    trap 'rm -f "$studio_tmp/eligibility"; rmdir "$studio_tmp"' EXIT
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
+    "$studio_tmp/eligibility"
+)
+tests/run-regressions.sh
+python3 tests/live/check-events.py
+python3 tests/check-season.py tests/fixtures/qa/mlb-2032-2033.txt
+git apply --check tests/legacy/season/season.patch
+if [[ ${1:-} == --full ]]; then
+    SANITIZE=1 tests/run-regressions.sh
+    ./build.sh
+    tests/check-build.sh
+fi
+python3 tests/check-season.py --seasons 6 tests/fixtures/qa/mlb-2032-2037.txt --records tests/fixtures/mlb-2037-history.json
+python3 tests/check-season.py --seasons 1 tests/fixtures/qa/mlb-finance-one.txt --records tests/fixtures/mlb-finance-one.json

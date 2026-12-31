@@ -1,0 +1,38 @@
+OOTP Studio   |   폴더 안내
+
+현대 MLB 구단과 산하 마이너리그 팀의 직접 운영을 지원한다. MLB 조직 밖의 리그와 히스토리컬 모드, 시작 유형이 확인되지 않은 세이브는 지원하지 않는다.
+Claude Code는 claude-opus-5-6을 명시한다. 다른 모델로 자동 대체하지 않는다.
+사용자가 직접 구단을 운영한다. Assistant는 선택지를 비교하고 Editor는 사용자가 선택한 값만 수정한다.
+
+먼저 읽을 파일
+  1   plan/01-scope/product.txt         제품 범위와 첫 버전
+  2   plan/02-pipeline/workflow.txt     데이터 흐름과 검증 절차
+  3   plan/03-delivery/milestones.csv   제작 순서와 완료 조건
+
+새 기능 설계와 구현 위치
+  src/studio/shared/       게임 연결과 읽기 전용 데이터
+  src/studio/assistant/    선수, 로스터, 시장, 드래프트, 재정 분석
+  src/studio/editor/       필드 목록, 변경 검증, 복구
+  src/studio/ui/           두 작업 화면과 공통 탐색
+  tests/studio/            기능별 인수 사례. 현재 CSV는 시험 설계이며 자동 실행되지 않는다.
+
+기존 프로젝트
+  src/app, src/ui          macOS 앱과 기존 화면
+  src/core, src/remote     게임 연결과 통신
+  src/evaluation, src/finance, src/roster, src/planning   재사용 검토 대상
+  tests/fixtures/qa        오프라인 검사 입력
+  tests/offline, tests/live  기존 검증 도구
+  build.sh, install/       빌드와 배포
+  tools/                   개발 도구
+
+src/studio는 현대 MLB 전용 판정 모듈부터 구현 중이다. 게임 연동은 02단계에서 진행한다.
+기존 build.sh는 이전 다중 리그 엔진을 빌드하므로 새 Studio 배포에 사용하지 않는다.
+기존 자동 진행 코드는 의존성을 확인하며 분리한다. 새 작업에서 호출하지 않는다.
+기존 오프라인 검사는 저장소 루트에서 bash tests/check-offline.sh 로 실행한다.
+
+01단계 조사 결과
+  plan/01-scope/phase1.txt                  첫 화면 설계 결정과 다음 시험
+  plan/01-scope/source-inventory.csv         기존 소스 246개 잠정 분류
+  src/studio/shared/connection/calls.csv     원격 호출 130개와 구현 위치
+  reviews/phase1-claude.txt                  Claude Code 검토 원문
+  reviews/phase1-response.txt                검토 의견 검증과 모의 시험 결과

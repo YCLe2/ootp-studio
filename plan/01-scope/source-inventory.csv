@@ -1,0 +1,247 @@
+﻿기존파일,잠정판정,영역,판단기준,조사표식_줄번호,SHA256
+src/advstats.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,1640cfae1dc0b7de8b036f9f513cd9440e54fe53ccd90123a7dce6f38a4f6e7e
+src/app/App.m,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"78,100,102,161",6467fb3c9f1b6fe1aae7f98fa4800a1c0cc09587bde2d9a05200ffa897b3c9f4
+src/asks.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"61,68,69,94,172,173,258",8fafbe95ea8ac4a95d1e6ed37cf70a08fcbc2a7b6d7e8401c5c83ab0b06993e3
+src/asks.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,31,881ad51647a2e0ee1c3629e881daddd489d12bb361e6962ea910167d04e3414a
+src/atbat.c,분리,선택 기능,기존 편집·입력 지원 또는 평가 의존성 보존. 시작 시 활성화 제외,"44,45,46,47,101,214,226,227,237,238,239,240,241,243,244",2799da133688e4f3f2c294c1c39c6403f68fd81168b11090f697acd682dc0c5d
+src/club.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,e4453084dfa713d45184c4a80725a9ce71e8feb145f61e4105443fda14128c00
+src/club.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,e97573a50d72e045dad62ec7a60fd9be1dc6bf62916bc1514b7a3af37c65055e
+src/clublog.c,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,46,99d3fd27be62d25b0a0cae3167b17a63b1d351ecbea8292d3e24488162a252b4
+src/clublog.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,e22aa2881478254635b242a793bcb96c7e4414b7ad872a50be456ed2e7462d42
+src/contract.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"88,89,93,94,129,147,148,189,206,226",eebd2bf449d8b80a3de6b796c4e61c3be40aa66c3e181cd83a0c4a27eacb28be
+src/core/append.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,60f3447ca591a7be865d0c7634e0eacce3448294a39b0b157fe7600902ea2690
+src/core/calendar.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,2cc4e7b4214ef53aea0efb2510e2fc2ccce5cddfdc3cd3e55163d79bf610957a
+src/core/membership.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,c9309cf4438eb9d20c80bdc7a9a82fd81b104531309f6fc39d17b87c7e26c691
+src/core/snapshot.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,47fcb7f07b98e5943a362d4ffaa89ffa4bbe11571f0613073a8740eef9a299c6
+src/core/snapshot.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,2bd8666bd624fdb2c4bdf0a726c2dcf2aa030b5585d20f4eaffb6f08185a5ccd
+src/core/spare.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,c2b0ef47fae21617e1a9466ffdd608e7d09d69de00f6a2cb114a1c93689b44bd
+src/core.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"23,313",5d8cd47b3e24890c934ac3bf52a35c94636a1164324ec754024f61270b3d5e39
+src/core.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,40,af42a84fb571e4f64d1ef1cc2b7c51258732240ce24f50d618af479e746f8b02
+src/day.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,31,8509bfa930150ae3ac1fcb840307980ead53f3b7a4d24db13435680992200e21
+src/decision.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,d781fdf935513b6af3e1ecd9d01a4efeb1eb9e5094efc652dec29f6635ec9b7e
+src/development/fit.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,b0c6f615b8625b17f55d509724cae08d53de84c9cf78d7b77b9dc568e8ec31bf
+src/development/fit.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f83763d0bd97096a8635157f0ff56c573104e25a1fe65a4852f78f3c3306a406
+src/development/focus.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,4cd9d363a72e7b240190f38853ee720db9305881501c90f16bb2c89be0d90206
+src/development/focus.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,1ead96774ac2324733e065b26f6071db2a90b78ca7216369fb4e76da48ad741b
+src/development/slots.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,0fdc1c5c351bb28f1e08fd8ba10ac184fd6c13ecfe3799bebc305d3d51313f51
+src/dice.c,분리,선택 기능,기존 편집·입력 지원 또는 평가 의존성 보존. 시작 시 활성화 제외,,c2ba2f9dc21c5e89342565a780cb4212e077dad18c085a1844a065ca33f89c34
+src/dice.h,분리,선택 기능,기존 편집·입력 지원 또는 평가 의존성 보존. 시작 시 활성화 제외,,5582f48555395436b664b48befaf4da8df44bb31716dc735e408c44267628bb9
+src/draft.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,221,46b90f86c87dd010585237591d2fec8e245ea03d0779eebe4f1b07e38cecc85a
+src/evaluation/acquisitions.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,4f8d7817af8f26e0f773e7b50748a25935e5bd31b0055a9f64c68277ea1f7733
+src/evaluation/acquisitions.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,48c96cb4811cc83aadf425c2dc69596f608918605f418c5bb431e902fbddd37b
+src/evaluation/asking.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,d71073717a8327521420d1d6775a704e19e81d0981b537b71eb63cb31038411b
+src/evaluation/asking.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,6cc8b85e20c63f8382876c1864fcf1017a73ca48c3a8e72652de23e8e80567e8
+src/evaluation/awards.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,57860bb01e35c1c210c05e9e2a6f3c515e74acbbb8a92dc428eaee2616c724a0
+src/evaluation/awards.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,159e7ffb39e25cf7a5a79f248ca71c69d6e856074f086b675d8c42ce9ebd2f9a
+src/evaluation/calibration.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,6915a83ec24f58d649c667680791428b7f304f5ad8c2c7502c2f3ab3b327d0f0
+src/evaluation/clubbook.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,47,604b77b9900c94ae3f50368460d1ac8867da612589287148e3bb251e7c619a17
+src/evaluation/clubbook.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,ff398affb567a6bc31abcf72005cad5c3c9e89d86fc6b23bfe7a7b02e5afc68c
+src/evaluation/fa.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,1c4e2b588c32c0ba72dafbdfc9a5a2eb8aa5d8eb1c109a36532832f77379d716
+src/evaluation/fa.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,cf8ff98da3224050de8e93862e0ce7d928085ec0b100d7c29a68b75f146a9101
+src/evaluation/farm.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,9fdbdefa86c61c2f5a5c648556f1067e9c3beacaa38e659bc4e63349b801455d
+src/evaluation/farm.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,a2ea775e467fd6fd6bfc57d675b1509f11baa27c539f2d553e16031e5e17a548
+src/evaluation/forecast.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,32cf97e3764b67dd54d12e376287c4b51b7b732afd827686b554bcda9441a1c5
+src/evaluation/forecast.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,6c56bab7212ce25a3981c7c6c8dd7a1c2f1aed4ff8372fe58a788196c719b30f
+src/evaluation/gloves.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,64af18262283a6c6a109ebfe22444bbc51212b1bb4bfe48b57da83b147a24b3e
+src/evaluation/gloves.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,1648878f2a963b43b899f17d325f54961eb25a598f845edb904522a63d4c5027
+src/evaluation/grades.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f693eb25b733413f1d11c703b36de3dbde613e164d2f5fdca97346d03e39802f
+src/evaluation/grades.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,4b5e78d2ef3a9a98160ee4a152cf2df46186ddf64ff1a0ed56ef89fa21a993de
+src/evaluation/injury.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,0798fd546c0eb6e945a919797c84c293319330ab7faa0d2b4daeabb36e2cf8c9
+src/evaluation/injury.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,76f236f002ea91cc680792b1d5095ac4e6e9b56a36cd66dc8929d145775812b0
+src/evaluation/lab.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f6ec675719f68c43a5b801e73458a59c97d5229f6e67910fc0f6e99dbeeff82a
+src/evaluation/lab.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,251ea08da394153c097309aac62a8dac173403372f325a1a62b190a4aaca0411
+src/evaluation/league.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,dad3a4f69e75dbac789a4bfde2ee89f9a46ee890669a6e87c47d90b2b398fa75
+src/evaluation/league.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f25c90f25203fdd1c186a6fdea4697f6f7936030135a066711528508510801b9
+src/evaluation/learn.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,77f7dd0c7cb060c27f0b4e7676cf0d860dfac6a61de4053fe7a65103f63bbcc4
+src/evaluation/learn.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f530b9bcfacc548501c25d0900a0fa37aa9ca73c1b86391737d3df5589c8f03d
+src/evaluation/learner.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,129f3a7043fa83e575e796f9ea72392c507672da70fae0f361e05d1d1f4ec14c
+src/evaluation/learner.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,"46,59",2d83c2693a60c0b47ec07666a3c56cc0e0d98d5af700613d014d4abd1b01da1d
+src/evaluation/lineup.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,48d909c7c3761e733240e544941d29cf57bafe6d3cc312e959e717e2c005e3b8
+src/evaluation/lineup.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,8549d33368ef3cf4e9ee8f7eb1e39ee5f1d732b70e11e33400beb1436c74303e
+src/evaluation/listfilter.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,845c58ca625258f3555dc5b7895c34939705e4aa8874bba27cb1be270b664cf6
+src/evaluation/milestones.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,ac645a374c2bbf2342f2526b353018325c1f7d331a097de4bd056b57e7ff56ae
+src/evaluation/milestones.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,12dcd136898eb4f3ee8ed07ab2ea111c25965f3409b242ff60e44324a6c1fc97
+src/evaluation/nine.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,e308eb43b45704d5792bcd37fadfab7ce6143177494a7fa9e18f082c6375a4ad
+src/evaluation/nine.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,fe3a1fc4dc791966c204c741ae885c92290d1477c5770e2429e1ddc283b61c6a
+src/evaluation/offer_history.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,91642fda8fd8435347be75d5c07d203f0325aad6755ed8f3458f3d3f86d1cabe
+src/evaluation/offer_history.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,937c78688fb29eb19b3d04d6b34c3cdf8235e78c1a96070866701aea6569a63b
+src/evaluation/office.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,9c391b9ee0543996f18b43a33f17fe42a5fdde8fc3467a348205d2adc5d732f4
+src/evaluation/office.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,71ccc02cd6d17da406caa6089a04c85ba52502e159e55823e2233b210061eddf
+src/evaluation/orders.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,b415e5a972310b11925ddff9653041077bb83d31b78bad5af56cf482380d8338
+src/evaluation/orders.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,585d9c0fc31c53ddd5e06eba295e20dfcb823ab037728632cf803f8fe95c3b8f
+src/evaluation/outcomes.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,dc7cc81f880ac836b84840ea81851353094488a71308ffa3cbcf69a471371443
+src/evaluation/outcomes.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,20877ee4b22308b80be24e9d423a1026b3670d98ea6747b362b4a1a1c2e9c6a3
+src/evaluation/play.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,c537944fdb6918f48254d858523cc6aa8f4fe69b257f6452cce0549e57996ba6
+src/evaluation/play.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,1b7acd8fdca8a0fc9d8db4fe53994267aa6f3e896e97487fd987ef671514ed62
+src/evaluation/playlog.c,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,"49,152,212,213,238",f7293ccaca814acebcd9c09f89d85958129346460cb76a5a6131fc3d3079f3d0
+src/evaluation/playlog.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,6f79bf95168b516a85338557b79c00b604f6618182bc7fd2b864944af70bda24
+src/evaluation/projection.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,8ca853a71f8d959030141463d985537c4d566f1fefaf932aee61ddb4269cd0e4
+src/evaluation/projection.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,ee98c5fb660b4dfadcd4823400d42c52c0aa71dd5634b8c650afa9c05564a156
+src/evaluation/ratings.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,6602eaadebf70624d1bab6eed6dd663d0cdda486cc65ae3bfa6bfe6437679f3d
+src/evaluation/ratings.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,3ce46a09b3eb8d6d572895eb490579f2b8b401fa0bb36b0249288911e4be20f9
+src/evaluation/recommendations.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,8541c12a580d665cecd864ef24a8385a290c99e8513daf877eddd5112c94335a
+src/evaluation/recommendations.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,c0316c069a97b9464551886fe82286ba0d7b842f2c668a3c3f96b2107d224bc8
+src/evaluation/route_replay.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,ac69fd8eb645dda5c48d72edb11b3a984a64908ec0c5ca276533a4b20d3753d1
+src/evaluation/rules.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,c148edbfd9ccc1e6a0bd62ff89adbfde2b23ec0dfebd9b52d5dc1062ebb7748b
+src/evaluation/rules.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,6b72796eebfba76cbb7be36e266974cc7e1ef6565c46cc5f3a53f3246a2049ba
+src/evaluation/runs.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,fa7f0adcbe3cad822d8d352ef235ef7d62957dfed9be710dc1e487b25ec94259
+src/evaluation/runs.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,2eed9787ad1bfe9d27240a1b01c735e60b89a62008615b3a0ded0f0925ea8f39
+src/evaluation/scenarios.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,d008a7a217484f7a996045a8e66836af90eb8620127907cc48d0f3713ad8a131
+src/evaluation/scenarios.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,e11c53436ce7b10b88a989dc9f9a16f843c8fa23c95504fb876abe5ae3f4d1cb
+src/evaluation/scoutreport.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,3e53345edf19a7b9ad4d6cd563e2fd8ef743c97bf0a5e6cd9385ab04dd5d1bf5
+src/evaluation/scoutreport.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,3366eec383e88262b70a938804a95eb16d29c7f997edd3048cc340c0d4f7c1ff
+src/evaluation/staff.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,2f23c0773b5e2d90f1a1b8f86f4789df492a153ca4f1513be93bbdd78bf6f890
+src/evaluation/staff.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,32c950e59ce1b11c2098d8f0a6c10dc3a33d46f2470d89f9f8ff07663ccc9209
+src/evaluation/steer.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,b0aee5f410541498aca9509595e532b9a42bcf486da890d09e1355d1a6cbe6f1
+src/evaluation/steer.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,9f39d07faf59c46fedf1adb08070699161df008317fa6fa9a5107a4c4b00e396
+src/evaluation/steerlog.c,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,"37,71",4f9849aa1910ead6df18dcd439b724c656af25ff3d6b511fe4439c46564a52cf
+src/evaluation/steerlog.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,c51b66670479c094bf6170924ef8421394c07fdb125bfd7a468b81e0303f3631
+src/evaluation/winter.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,8a4d759557d31b090304f5fa94d5d610ffb3e88090e01a7d9fd2314fb7e0260b
+src/evaluation/winter.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,17df6db3c7dce15d506e4709e3a4b828d383a0168530ae37e7993c951327407d
+src/fa.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,31,505ff22f6118edecf8ab6535503689fd2ec93785652963f0f93eb707aba6b2b3
+src/fa.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,e73896987c3f6850e2761dbb94fbbb3b0e10ddad6b1b233ea1ef74a1bdfe2cb8
+src/features.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,ab52129e06a91c61eeedd154a08b46eabb435d930d22a9c42f97925cbb8ec129
+src/features.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,0f6e19193e9b98c78b6418505955d4a9fb09fa3f1c5bf35011d7babc5932c9bc
+src/finance/contracts.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,8177cb6c179acd301d34c19d848fa0be61e0d9580e37135e1c999fa3d8eb6d03
+src/finance/contracts.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,f8d24d78e6a40b7593defcd8b39a5b0735ea4672df26aca25d849d7ff83d90e3
+src/finance/dollars.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,17de606de5408dfc19f9642f1d3f7daa41307cca52662300336ff4b62a7b74c8
+src/finance/dollars.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,b312f302917ba6e44525073cd62c237847eca523aca01e3680c4b8c1b611307d
+src/finance/options.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,851df04ca5761277a49b444d964615ebed87dce677046ea45ed130022924f2a4
+src/finance/options.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,3445290a65dfaeb1c1b02e7011b262eda598503edeab92ae0788116ff0d2cf93
+src/finance/terms.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,"105,108,113,114,115,116,117,157,165,433,451",454967483229464774c514b48fa6ed9c654b30537cc6ae235d3cedb8dbb0d613
+src/finance/terms.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,438fb2b6eda3d16362d15f93b16ddbf83373460a222a5295256538be60ba7a27
+src/focus.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"75,91",1803d6774fd657c27e0324c3eba293cb54af469958945b33a08d1c36016c5331
+src/game.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"24,80,338,372,417,452",efbdcb95d1b9e86f4b0f23a213f821bdf3c7f09455f815c179e78330ccf43589
+src/game.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"12,13",cf2a6f05f4929884a3038df4a479c624a24ab36613198d0ce97f7b97ccd6a2fa
+src/growth.c,분리,선택 기능,기존 편집·입력 지원 또는 평가 의존성 보존. 시작 시 활성화 제외,"23,205,230,231,232,235,236,249,252,254",1a189fa3e1286d4893b54012b56e7e6110a22b3894a77eec12ed30b395628044
+src/hub.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,125d3661e7b63e2654c3f56aa0889539f245a18db2bfd8433e76f847e75905d4
+src/hub.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,d7a1020c99644c1d309a6ab59c871cd9e2d1fade69a6eeacf402c387f4085049
+src/hub_plan.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,816cbed36b0d3ce85f68740d9f0703cbd63ef24b6a790b63b66a387a5ab7f26c
+src/ilauto.c,삭제 후보,기존 실행 기능,새 시작 경로에서 제외. 공유 참조와 편집 기능 의존성 확인 전 보존,223,ee15ca2bb9667892e21b79d0e8108e359ad9f7d84a58519cd92715d413e344fe
+src/ime.m,분리,선택 기능,기존 편집·입력 지원 또는 평가 의존성 보존. 시작 시 활성화 제외,"195,207",54676dde56aec5f84b9139ccd49307b3ba9c5036d89f126e5fbb2e5fd97738f7
+src/league_now.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,c634395ac5ee363d6d4331622815715e67ad920e0fff3d2150a05f7f3f18d2c9
+src/league_now.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,3fff878ffd64f10b291e80b5a6d9f4867faa67d7b0a45769143154ef88bbd6d3
+src/lookup.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,e44c33681f8018397049971dc33e6639dc6042d2e4ac6cd1de28dbb93c96f58b
+src/lookup.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,c7397cce2cd192df1ad40e423147319411f11fb6d710326f1e8e8fd639149b0d
+src/main.m,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,81f9235bf7c612d35c8fefe0d67872fb2d6cf5cc4f081feb487a900e44d776bb
+src/office.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,7f7b0b79aac18386cc5a6e79ddbab009b6ce6c774ceca4e9ac86878e05dd5b2a
+src/office.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,181bd9c1ed4931139216446bcae733d9c21e5389d2427c59cadf2e9153c448a2
+src/panel.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,c0d80ac8b9e33b416d5817f6826ff1fa90d37ddd11715d78a0d8910ef0a24483
+src/panel.m,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"119,125",015bf6ce0a4418ee36ac45a51c8b2948339346afb5e75a177ce0192f749245e6
+src/photo.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"40,80",5906bf2a7592c7b2c6ebb54d08f34eb81b9acb895c755b10f7c429089f598d7a
+src/photo.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,4599855cae65d4781dd6a7db0aaadbd49391805c09423a03950c86f6b6af85e8
+src/planning/active.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,18902f9d80e1748437847ca4cf9c09ad2b588f8da6bc82dcf2d2a79b416c50c0
+src/planning/additions.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,38299caeeb641ff18bd96080a8afc4b54bd94d6fa1a7254245c3501e20bdb16f
+src/planning/additions.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,6b7837f7daeae6cf186afb5385df6ac56b71bb98bb998edace2fd23ccb9285e7
+src/planning/club_policy.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,04e8302a538ab921b3f0490fbf807d2d5e6e3e81ed707e6123c3efabfc45e76a
+src/planning/contract_report.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,bf5efdff991516fb35413b6e75c894032baf5281490f1449f7bf7475516b6f8d
+src/planning/contract_report.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,e3c2bf7ff9a5f55cde2f035963775bb81026ca339599dcfe3b4bdc5f47dcaa29
+src/planning/international.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,63,907dcee1b649f2cc8bce132bfb39f87dc7f373a915d1da8cb354ca41f66083ec
+src/planning/international.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,e6064b11875dea5d5e6623dd53f0020c9db689ab8af325df48e3cf611baa116b
+src/planning/journal.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,cf866d2b486accc212f52af0702906167697746f48df263e6e8b78c1672f0e0c
+src/planning/journal.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,b63791026adaab430c36b0be82f65aa7fea32bc51191201bea902dc6897bfab5
+src/planning/layout.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,161dfabfe8db8ee7c2828f2a23fdd83a4e2068d3e185ee242f3ec87bdbd613ea
+src/planning/optimizer.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,36cddea5daf41f0550aa8dce0672f591bbbb1ca2c04a68213f0718b277a3bc45
+src/planning/optimizer.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,4a20af864e298af3ea528de91905e899fd32be857272d16beb0c2320a25f8248
+src/planning/overlap.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,793b66b6bfe19abca2abb319417c43a679fb3f8164a9081eb09674cf58047081
+src/planning/overlap.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,00cbd58cca29ff0f922e3fff5eda2a690612503a561c1d2a26510108c94433d5
+src/planning/package_search.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,d9157f7c920d128f804aef0db615101a0bd1f6496c9d6777ca7b951f4e1deee7
+src/planning/packages.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,0e0b206e06d3d77faed91c05a6fd5ef0de843f1774c0cfe744d215628aa05981
+src/planning/packages.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,c9c2a8ec518ca40198b07b379af2d22ff943816ac167824903298adbc32bd313
+src/planning/plan_lineups.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,f5f73f3e536fc914a9ddcf8ec51d316ea26abdbaf78d0b506c6f54f7ab391652
+src/planning/season.c,분리,공유 정책,계약과 학습 기록도 참조. 시즌 일정과 공용 상수 분리,,034694e09877e5751fc27be06002b64eb3efa2c0f707e20510006350ee6b0396
+src/planning/season.h,분리,공유 정책,계약과 학습 기록도 참조. 시즌 일정과 공용 상수 분리,,a97afdf1d136eaebfb50802d06d54e28967555d390f50c5914828f62bb5a7c4f
+src/planning/shortlist.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,5bfaaf9ed24cd6c3fd810ba8a04ccb9e1505f779a27b9e3bfd85f31886a94eb8
+src/planning/trade_report.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,df60c2612b7271b47ecd7e21c1514ecfbf11368dbeb2e40739e3224a65ca774a
+src/planning/trade_report.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,14ac516fee5bec4e37a746c266ab5161a82dbee68a6ffa6feed76d2519610b85
+src/profile.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,3cb1752ed1740853e93e6a0d04ada145327ce72708204f38088303bef554aa94
+src/profile.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,e62ecbdafb06b13be5c39126055bb1dfd20553552adae3df3637a4887f28869d
+src/record.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,,9c51ff232f7459243be577b7f1641f4480e0f37e6ac95e44d99239224098c0a6
+src/record.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,157,a4979da51737ce339221ae7e2188e96089b71dcc7358a9041383a10b34979a61
+src/remote/bridge.h,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,8123258fbd61cd291c259fa4f15ff49c401064dc4e03ab775a4b8faa48e706a4
+src/remote/bridge.m,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,83974b5ac5d49ffdb2f20c07c4004e823b6dd1add52d5827dfbf0586dfe70981
+src/remote/client.h,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,eadf4ec94b01e2085cbb61efb1dd6ed277f6e41077c968f1b31a3ffcd0e1cc70
+src/remote/client.m,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,67,9e7806bf7de13b0287f391e34eef6952ccdb0b462c178fa58497323d1b85515c
+src/remote/generate.py,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,47504327a217544b000bae6b5bf11d35d45d5ab84d57cdd5712aaaeb4b7a8ae4
+src/remote/seam.txt,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,"84,85,86,87,97,125",de9cd15a6cbc41f0150329869b754a4bad099e75319d4b23d29c2ec11abda1ad
+src/remote/server.h,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,6720d5dfd9a1ef3f9485258dbe6cb35df9021c7d4a2b7ad0ceb0584813e88949
+src/remote/server.m,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,57,07dcf902fb64d1b6dbb148a1478228ef6e22cfa1a26ab49fb49dab8ae5656558
+src/remote/wire.c,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,17ef5f13933a348f04cac32226c71f805d35dfd47ab3c6621780feb87b50ae1c
+src/remote/wire.h,재설계,연결,전송 형식만 참고. 새 읽기 전용 명세와 서버로 분리,,c6528744471e4523266108a019ac2a0f56cd19d92ccc0b0ee912a85fa1b23fc9
+src/roles.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,190c50d955c4bd53afa1d019a33eeb6bb02994e96fe6df5f7ccc52c163a191f6
+src/roles.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"537,783,806,858",13a4b114cc641f9b6cc679fd8fd6048d9be73c02f5b7ba8b042da6d7b2a7dade
+src/roster/lineup.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,a664f34853dbe05283974a5e4ed6b787290c5a67d3d80589fc4a80ee43abb613
+src/roster/lineup.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,53e8cd00f839f08f754023a577164e42133c22b87104703614f125db3eca60fc
+src/roster/strategy.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,658c418a0f181c07ee6bcdee867ece634bb67121b021301c3b94469537bd441d
+src/roster/strategy.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,3ffe2b7fb949260f74711d09dbaa1a48f2437d4e4ac1f3a5d16c5232a6d33803
+src/roster.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,66a9dd662acfb902fdbccc169bc0eb85c6197aa8eeb72e09f9d2547560044e0a
+src/roster.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,2e28e572d644e534abbdd20705a8f5f14545b3775b204bbaf68252c085848a28
+src/rosterplan.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,c6adf51b9184e1cf9c390615a83693acc2da1c1a38fd64f08ef2ea9b1cf21212
+src/rosterplan.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,9da2b81919c168b9e4f4cc2d6cb84287d1e09dfa3ff3e4ab50b8d57196407fec
+src/rules.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,9952a7875ea9ea36b9d3ed5b7d7779c0aaac142825cb8ccdd747ecc48cb79135
+src/rules.m,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,29,1b6d1e8bbaecad7b833a16c21e7645473f10d9f1cf64eb059ac4832d67ec30b0
+src/season.c,삭제 후보,기존 실행 기능,새 시작 경로에서 제외. 공유 참조와 편집 기능 의존성 확인 전 보존,"199,227",088262c9ec6ff19d90bc1495aacac7f96bcd070f9c38bd4f93004b08919e7794
+src/season.h,삭제 후보,기존 실행 기능,새 시작 경로에서 제외. 공유 참조와 편집 기능 의존성 확인 전 보존,18,2e804e4a5903f0e3e835f4453a6ca9a93a6e6e717926b0aee57317ba1f72bf46
+src/signings.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"94,203,204",001f5424226046acac95145492284a1816f91484a5d291822017c7ebf9a38904
+src/signings.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,1d86e4a395277108452bec1e065c7f3fb75afb9a38c7c220ee021532bbde74f9
+src/statline.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,0aab9bebc8883fbf8cdbbac39165610a618388d2aeb1208f738c550e9320941c
+src/store.h,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,"99,102,104,105",395d5a13e29a16d6ff543bcbf7bc172d60caaa6a0826f6a168003e6418c424c4
+src/store.m,분리,기록·학습,읽기·기록·학습 트리거를 분리. 조회 중 파일 생성 금지,"139,314,341,360,367",50554505f27b3b45aeaf075b966d5e059f6b69de526777fb4d627f447fa4ebd6
+src/stove.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,d5d51156d4539cded705d80a3a3d9ae1acd80376c7cc06fa352eb87c71b337ee
+src/stove.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"298,912,913,1911,1913,3851,3853",73825a9c6513696a70d0560b688c41917496469ed5b86fc024498ef344a06e21
+src/tabutil.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,82a371238262ccb0b8eaea1f278af516668a69a350dbc055244b1b248f0e16f3
+src/tabutil.h,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,b3861b9a3806ad2b748b71bf523f0cc8f1099bba51e39663efc227191ad13ea3
+src/trade.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,e2fd05ad85b5180b47206a7e2bb3f3bc981597f148b2e84e257bd1e1cf12105e
+src/trade.m,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,"434,455,461,690,837,897,898,899",57f4a7665cced4115f462e5536ab7bf04c0c843a4abffebbe1255f4f3f3af4c4
+src/tradepolicy.c,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,15f0370abfcf549a2b4f49ea071b71a95e84dfb1c56b21e80a8be7504d2164cd
+src/tradepolicy.h,분리,의사결정,비교 계산만 추출. 게임 적용과 정책 실행 제외,,d4e45282d59ec3df4c3d40b667beee6f029d4a1cb2e51871a72b66f01e5d0cdb
+src/ui/Additions.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,"96,192",5e5caf2bf0000950c555479459c5f9c778f931f5b818bfda7faeadf488a50111
+src/ui/Board.h,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,3e36bc5d227d5b26e78c2f14620c4b64844de31b24921da787c91fd05dcf814d
+src/ui/Board.m,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,19,fb042f8cf3b73054b392cd908d4c4426d3ec9f5fee138e72a394b2d00f795560
+src/ui/Camp.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,244c09d017126cc31d3a85c17b7c4e23a00c0a837701ceb8fc22584b527f65d9
+src/ui/Compare.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,b2bb58211afc3c46116d3cf03d3184f30e2dea9d723706ba0748bfe3db20bf30
+src/ui/Contracts.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,59,797ffe624fff110cea8337eaa885572950d0cde9d10f116aabfbf4e958a9ce5a
+src/ui/Controls.h,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,74f5e0e71caa0b815584e010d9fb9f088b7e9a287501f115228764210ff469bc
+src/ui/Controls.m,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,4796ca9d1d676cded2b59a59918e7c7d7566b57bda985bc27e694ce0d2957aba
+src/ui/Deal.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,330a6eaad02b2f6c04c1c20c3b725a3467c81d33275e413038c9fe15bcafd6b6
+src/ui/Depth.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,2a5018fdc15ea63a7b0b14d1b6195ca63c2ad14195cb6e6db27913ffdbff6331
+src/ui/Draw.h,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,2926327128abc12748e2f9330288b13319252b0755db82bb87c11f9bbe1ae37a
+src/ui/Draw.m,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,c75d740df1cf9372ca47056762972e38d63e0a8ed7f092a3ef622fea5d81c430
+src/ui/Editor.h,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,d9a0037f1042ba2b13ebdab85a7f42c885c0ca79c36ca1b41742a0cd5f4f1aea
+src/ui/Fa.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,2b531486f2f42765383c70682f2cdc4f1811854889cb82e5b84d20be26bef8ba
+src/ui/History.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,a9590a82cc9c1b55326e9166f94c8f688875a5124a33547b9198de3942df83d9
+src/ui/Hover.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,349438ef918c38f345c467482a26a946e7e3a4126f916a8d475335a02b704e43
+src/ui/Hub.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,115,612322fa32a94226ab120375a04cb9822c7a3575aa6f28d890f71d9173bc63b8
+src/ui/Ideas.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,41,129e0536d04a1c4dd0a74eaa2e15a13b886f23958f63b21997bf1a2182e2b82d
+src/ui/League.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,83276ff4bdf387b361e54cd4094c418e8b8c348c0b6bd6f2939eec2a984f0885
+src/ui/Lists.h,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,97bbd8882fa88bba6438ee9cd9c3389c5fe9aafc01fe96aad8708c1c29a995c8
+src/ui/Lists.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,e787da06a1a010acc153710793a2c634982178612928edf49a44e7f755d160dc
+src/ui/Market.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,f4ccc17bc5dd4c2303978c90cff3e41bd05b0e3deb4f8451b50269e7773bb873
+src/ui/Money.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,49a41baa5c27c287f1dd39232a9532f15fd8695a8edb0e7677efe76cb9cc4df3
+src/ui/News.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,25b9e112c553031558d535db79de3b0dde40c34fa6c2766867f7cce7bf02f17f
+src/ui/Packages.h,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,4f9f6cc3ed755ee922ee98ba047fd319cab00fa3c5e0d27e8bf7e7f971b3e5b1
+src/ui/Packages.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,2e0d54b4bfe5b5f4780a5104fa3a55b8658d3f257fb517c30bea5b49f8f0df36
+src/ui/Players.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,120,7617400938de62599be66af261e044b5bf775257ee4e64985e0fffdc9e908a7d
+src/ui/Profile.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,"507,517",d9d3379d7ff6da95b8b82205457a20865159d645a7e78c3727bd5450e8d1198f
+src/ui/Roles.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,64c33b1da19abacb2d4a280c1fb1ee95bec8f5213a23f669f2004fb2d80c332b
+src/ui/Room.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,7b37d729eff2dd92b8f2f24f06d81ded5d676e40b6d394da30e0e9ba6fdde8ca
+src/ui/Roster.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,3bea504a09155fda4fc6669c1ee9fe1a74991b745416b5d97f52b9182f5211eb
+src/ui/Rules.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,fd7b65319b3ee8caf8414a1469ab774d56adf1886de46003e3e0c1e141a25f72
+src/ui/Run.m,삭제 후보,자동 진행,시즌 진행 화면. 기존 메뉴와 참조 제거 후 재검토,30,c2f85af43c5d6052c5daeff7973788ad8af17e0907539f6f2ac81b26b4021bbb
+src/ui/Season.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,6d1f3b5dbedefc4fe2a9cb844b92875e931d2fe9a964f8f5fe8745826df702ff
+src/ui/Sheet.h,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,2580bbfac08545f07cb1cb0c159b1a80f9103d0d2bf6d311f6ad1f6fc53303a5
+src/ui/Sheet.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,166e54b64f05ba0b7c7034d301780f1ff9996efcae1528a162a7ad4638efcab1
+src/ui/Shell.h,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,,cc042269f878ff29c38b68aa559dd783f5877a296ba7b1498ca72b90ad283713
+src/ui/Shell.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,"393,394",621e4acfe1788ffcf80b6952d32c8a233847d15030103290febfe23565d59f0d
+src/ui/Status.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,81,dc788a80d6b8fcfe15db9ece8153658907ed621571092cc3e3ed73ef912c6976
+src/ui/Stove.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,12,539a243f33aa5b4cbc9e43d4bc16d63428e7b996f345701c45b648ea35e7c887
+src/ui/Team.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,27,40271c60e3158a313dbbca932f3416112304982ce32d2fe21f5cd16371a8781f
+src/ui/Theme.h,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,,a18491056c0831b6a1362633df0d9a420bafe4cf5babc0b85aad5f7d2515670e
+src/ui/Theme.m,재사용 후보,화면,표시 컴포넌트만 추출. 설정 저장 및 콜백 분리,41,285b7903561c768b27048b01001d08ecfbfb27260302e006e7b4ad8681a04c2d
+src/ui/Trade.m,재설계,화면,화면 표시와 직접 호출을 분리하고 스냅샷으로 교체,"235,260,272",3fa791ec0497ca571bfbf9d314d90c0a76fed5327b0f938ea75f8ccd056c708b
+src/ui.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,df2dd9a9c8c51eb57d0eb5d3cc81fe30164cf364c3353ea11bde3c66cfd076ec
+src/ui.m,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,"435,436,518,659",2c29056c67b7ce99ec62adff81afd16454e14b84163d1b0e61fc5bd24e82e1d5
+src/unlock.c,삭제 후보,기존 실행 기능,새 시작 경로에서 제외. 공유 참조와 편집 기능 의존성 확인 전 보존,,b4871d46816da7c3769543908ce6c9d07ed898d7b9f25ba0e46f1ca6cc68f074
+src/votes.c,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,cf68f9a5f2386664e1612660489e5bf09a0d9c9deb31d8baea09f861d2d5ac1e
+src/votes.h,재설계,공통,시작·게임 접근·상태 변경을 분리하고 최소 조회만 검증,,39f8603b2388e87dc0c6ed67df41520688db158806386e2c4c14429653a0c3e2
+src/words.c,재사용 후보,자료형·계산,고정 입력 회귀 검사 후 채택. 게임 의존 및 전역 상태 별도 확인,,eb47aa3d493ac2b43df1a7fb8a7c37608e3a7ca9a440ab0df5065132686e0f5a

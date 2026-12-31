@@ -1,0 +1,67 @@
+QA_LOADED designated copy=bullpen-qa-a native_monitor=1
+QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=1 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2032-01-01
+QA_PREP simulating copy: days=30 date=2032-01-31
+QA_PREP simulating copy: days=60 date=2032-03-01
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 84 game-simulated days, 2032-03-25
+QA_FOCUS players=350 changed=327
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=350
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2033 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2032-03-25 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2032-03-25 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2032-04-24 phase=2 W=13 L=13
+QA_SEASON_PROGRESS day=60 date=2032-05-24 phase=2 W=23 L=30
+QA_WAIT date=2032-05-31 message=Greg Johnson has announced that they set their team focus from 'Neutral' to 'Win Now!'
+QA_NOTICE date=2032-05-31
+QA_RESUME date=2032-05-31
+QA_SEASON_PROGRESS day=90 date=2032-06-23 phase=2 W=43 L=37
+QA_SEASON_PROGRESS day=120 date=2032-07-23 phase=2 W=56 L=49
+QA_SEASON_PROGRESS day=150 date=2032-08-22 phase=2 W=68 L=63
+QA_SEASON_PROGRESS day=180 date=2032-09-21 phase=2 W=78 L=78
+QA_SEASON_REGULAR_DONE date=2032-09-27 phase=3 W=81 L=81 newly_played=162
+QA_RULE5 candidates=49
+QA_SEASON_PROGRESS day=210 date=2032-10-21 phase=3 W=81 L=81
+QA_WAIT date=2032-10-30 message=The season is over! Your season score this year is 630. A nice score indeed, well done Jim.
+QA_NOTICE date=2032-10-30
+QA_RESUME date=2032-10-30
+QA_SEASON_RESULT status=PASS date=2032-10-30 final_phase=4 days=219 scheduled=162 newly_played=162 W=81 L=81 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2032-10-30
+QA_PREP simulating copy: days=30 date=2032-11-29
+QA_PREP simulating copy: days=60 date=2032-12-29
+QA_PREP simulating copy: days=90 date=2033-01-28
+QA_PREP simulating copy: days=120 date=2033-02-27
+QA_PREP simulating copy: days=150 date=2033-03-29
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 152 game-simulated days, 2033-03-31
+QA_FOCUS players=349 changed=329
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=349
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2034 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2033-03-31 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2033-03-31 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2033-04-30 phase=2 W=12 L=14
+QA_SEASON_PROGRESS day=60 date=2033-05-30 phase=2 W=23 L=29
+QA_WAIT date=2033-06-06 message=Greg Johnson has announced that they set their team focus from 'Neutral' to 'Win Now!'
+QA_NOTICE date=2033-06-06
+QA_RESUME date=2033-06-06
+QA_SEASON_PROGRESS day=90 date=2033-06-29 phase=2 W=35 L=45
+QA_SEASON_PROGRESS day=120 date=2033-07-29 phase=2 W=53 L=52
+QA_SEASON_PROGRESS day=150 date=2033-08-28 phase=2 W=69 L=62
+QA_SEASON_PROGRESS day=180 date=2033-09-27 phase=2 W=81 L=75
+QA_SEASON_REGULAR_DONE date=2033-10-03 phase=3 W=84 L=78 newly_played=162
+QA_RULE5 candidates=55
+QA_SEASON_PROGRESS day=210 date=2033-10-27 phase=3 W=84 L=78
+QA_WAIT date=2033-11-05 message=The season is over! Your season score this year is 680. A nice score indeed, well done Jim.
+QA_NOTICE date=2033-11-05
+QA_RESUME date=2033-11-05
+QA_SEASON_RESULT status=PASS date=2033-11-05 final_phase=4 days=219 scheduled=162 newly_played=162 W=84 L=78 delegated_days=0

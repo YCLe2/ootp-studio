@@ -1,0 +1,31 @@
+QA_LOADED designated copy=bullpen-qa-a native_monitor=1
+QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=1 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2031-01-01
+QA_PREP simulating copy: days=30 date=2031-01-31
+QA_PREP simulating copy: days=60 date=2031-03-02
+QA_PREP simulating copy: days=90 date=2031-04-01
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 91 game-simulated days, 2031-04-02
+QA_FOCUS players=394 changed=364
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=394
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2031-04-02 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2031-04-02 phase=2 W=0 L=0
+QA_SEASON_PROGRESS day=30 date=2031-05-02 phase=2 W=15 L=13
+QA_SEASON_PROGRESS day=60 date=2031-06-01 phase=2 W=38 L=18
+QA_SEASON_PROGRESS day=90 date=2031-07-01 phase=2 W=54 L=30
+QA_SEASON_PROGRESS day=120 date=2031-07-31 phase=2 W=70 L=38
+QA_SEASON_PROGRESS day=150 date=2031-08-30 phase=2 W=84 L=51
+QA_SEASON_REGULAR_DONE date=2031-09-29 phase=3 W=102 L=60 newly_played=162
+QA_SEASON_PROGRESS day=180 date=2031-09-29 phase=3 W=102 L=60
+QA_RULE5 candidates=131
+QA_SEASON_RESULT status=PASS date=2031-10-29 final_phase=4 days=210 scheduled=162 newly_played=162 W=102 L=60 delegated_days=0
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2031-10-29
+QA_PREP game stopped at 2031-10-29 (return=0); trying native roster setup
+QA_PREP simulating copy: days=0 date=2031-10-29
+QA_SKIP native day advance did not progress at 2031-10-29 (return=0)

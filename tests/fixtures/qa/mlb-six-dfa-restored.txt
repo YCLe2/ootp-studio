@@ -1,0 +1,23 @@
+QA_LOADED designated copy=bullpen-qa-a native_monitor=1
+QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=1 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1
+QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation
+QA_PREP simulating copy: days=0 date=2031-10-30
+QA_PREP simulating copy: days=30 date=2031-11-29
+QA_PREP simulating copy: days=60 date=2031-12-29
+QA_PREP simulating copy: days=90 date=2032-01-28
+QA_PREP simulating copy: days=120 date=2032-02-27
+QA_PREP restored the copied team's original control settings
+QA_PREP ready after 147 game-simulated days, 2032-03-25
+QA_FOCUS players=357 changed=334
+QA_F9 visible=1
+QA_ROSTER tab=로스터 관리 rows=357
+QA_COMPARE ready=1 sets=1
+QA_CACHE hit=1
+QA_SAVED year=2033 saved=1
+QA_HISTORY preserved=1
+QA_SEASON_START date=2032-03-25 phase=2 W=0 L=0 scheduled=162
+QA_SEASON_PROGRESS day=0 date=2032-03-25 phase=2 W=0 L=0
+QA_WAIT date=2032-03-31 message=The 샌프란시스코 자이언츠 have a player designated for assignment whose DFA time runs out today. He must be assigned or released. Please go to the team transaction screen, select the Waivers & DFA area and handle the situation.
+QA_RESUME date=2032-03-31
+QA_DFA date=2032-03-31 next=2032-04-01 restored=1
+QA_DFA_CHECK day=12 date=2032-04-06 delegated=1

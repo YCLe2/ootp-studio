@@ -1,0 +1,64 @@
+--- a/src/planning/club_policy.h
++++ b/src/planning/club_policy.h
+@@ -73,9 +73,7 @@
+     double title=trade_title_value(before,after,c.flexibility,wins);
+     if (!(wins>0 && ps_before>=0 && ps_after>ps_before && ps_after<=1)) return title;
+     double race=fmin(.45*wins,8*(ps_after-ps_before))*c.flexibility;
+-    // A high-probability playoff club can still improve its October roster.
+-    double depth=.30*wins*c.contention*c.flexibility;
+-    return fmax(title,fmax(race,depth));
++    return fmax(title,race);
+ }
+ 
+ // Annual quote must still fit in full. Only value the short-season share
+@@ -90,28 +88,6 @@
+                               double budget,double room,double per_win,double tax,bool own) {
+     if (!(price>0 && years>0 && marginal>0 && free_share>0 && budget>0 && per_win>0)) return 0;
+     double capacity=club_unit(room/(12*per_win));
+-    double surplus=club_unit((room-8*per_win)/(.25*budget));
+-    double fraction=.15+.35*capacity+.20*surplus+(own?.10:0);
++    double fraction=.15+.35*capacity+(own?.10:0);
+     return fmin(free_share,fmin(.25*price,fraction*marginal/(years*(1+fmax(0,tax)))));
+ }
+-
+-// A club can pay more for real wins today when uncommitted money would
+-// expire. Future years receive credit only up to the league-average line.
+-static inline double roster_window(double games,double before,double after,int season,
+-                                   double room,double per_win,double playoff) {
+-    if (!(games>0 && after>before && per_win>0 && room>0)) return 0;
+-    double capacity=club_unit(room/per_win/12);
+-    if (!season) {
+-        double surplus=club_unit((room/per_win-6)/12);
+-        return (after-before)*(.12*capacity+.32*surplus)*club_unit(playoff)*club_unit((room/per_win-4)/4);
+-    }
+-    double missing=fmax(0,fmin(after,games*.5)-before);
+-    return missing*capacity*.20/season;
+-}
+-
+-// A ready internal option with room to grow can cover multiple seasons.
+-// Require an actual lineup gain and discount potential heavily.
+-static inline double succession_gain(double gain,double current,double potential,double age) {
+-    if (!(gain>0 && current>0 && age>0)) return 0;
+-    return gain*(1+.25*club_unit((potential-current)/15)*club_unit((29-age)/5));
+-}
+--- a/src/planning/optimizer.c
++++ b/src/planning/optimizer.c
+@@ -54,8 +54,7 @@
+     double chance=ncdf((after-f->line)/sqrt(.25*f->G));
+     double urgency=chance*club_unit(f->wk[k]);
+     double investment=investment_rate(room,durable,f->dpw,urgency);
+-    double window=roster_window(f->G,before,after,k,room,f->dpw,chance);
+-    return flexibility*fmin(.5*(after-before),50*fmax(0,gain))+investment*(after-before)+window;
++    return flexibility*fmin(.5*(after-before),50*fmax(0,gain))+investment*(after-before);
+ }
+ 
+ double plan_evaluate(const PlanView *plan, const uint8_t *sel, double wins[HY], long long cost_out[HY]) {
+--- a/tests/offline/season.c
++++ b/tests/offline/season.c
+@@ -87,6 +87,3 @@
+     ClubPolicy c=club_policy(x[0],x[1],162,x[2],x[3],x[4]);
+     return gap_limit(c,x[6],8,x[5])-x[7]*x[5];
+ }
+-double succession(double *x) {
+-    return succession_gain(x[0],x[1],x[2],x[3]);
+-}

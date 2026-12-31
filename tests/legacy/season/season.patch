@@ -1,0 +1,406 @@
+--- a/build.sh
++++ b/build.sh
+@@ -14,3 +14,4 @@
+ }
+ compile build/obj/engine "-arch x86_64" \
++  src/ui.m src/ui/*.m \
+   src/core.c src/dice.c src/core/snapshot.c src/game.c src/features.c src/growth.c src/contract.c src/unlock.c src/atbat.c src/ime.m \
+--- a/src/main.m
++++ b/src/main.m
+@@ -1,2 +1,3 @@
++#import <Cocoa/Cocoa.h>
+ // OOTP Studio entry point. Loaded into the game with DYLD_INSERT_LIBRARIES by the launcher
+ // script that replaces the game's executable inside the app bundle.
+@@ -75,4 +76,58 @@
+ }
+ 
++extern void roster_qa_init_advance(void);
++extern int roster_qa_prepare_season(void);
++extern int roster_qa_full_season(void);
++extern void roster_qa_season_options(void);
++static void (*qa_orig_monitor)(void);
++static const char *qa_expected;
++static bool qa_busy, qa_seen, qa_prepared;
++static bool qa_matches(const char *expected, const char *raw) {
++    if (!raw) return false;
++    char decoded[800]; g_decode(raw, decoded, sizeof decoded);
++    const char *base = strrchr(decoded, '/');
++    base = base ? base + 1 : decoded;
++    size_t n = strlen(expected);
++    return !strncmp(base, expected, n) && (!base[n] || !strcmp(base + n, ".lg"));
++}
++static void qa_monitor(void) {
++    qa_orig_monitor();
++    if (qa_busy || !g_solo_db() || !qa_matches(qa_expected, g_save_raw())) return;
++    qa_busy = true;
++    if (!qa_seen) {
++        fprintf(stderr, "QA_LOADED designated copy=%s native_monitor=1\n", qa_expected);
++        qa_seen = true;
++        if (getenv("OOTP_QA_SEASON")) roster_qa_season_options();
++    }
++    g_sim_hook_enter();
++    bool season = getenv("OOTP_QA_SEASON") != NULL;
++    int prep = !qa_prepared && getenv("OOTP_QA_ADVANCE") ? roster_qa_prepare_season() : 0;
++    static int seasons;
++    if (!prep && !qa_prepared) {
++        qa_prepared=true;
++        g_sim_hook_leave();
++        dispatch_async(dispatch_get_main_queue(), ^{
++            extern void qa_compare(void (^done)(void));
++            extern void ui_show(void); ui_show();   // the pages run inside this test build
++            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{qa_compare(^{qa_busy=false;});});
++        });
++        return;
++    }
++    int rc = prep ? prep : season ? roster_qa_full_season() : 7;
++    g_sim_hook_leave();
++    if (rc==4) {
++        dispatch_async(dispatch_get_main_queue(),^{
++            extern void qa_market(void (^done)(void));
++            qa_market(^{qa_busy=false;});
++        });
++        return;
++    }
++    const char *requested=getenv("OOTP_QA_SEASONS");
++    int limit=requested && !strcmp(requested,"6") ? 6 : requested && !strcmp(requested,"1") ? 1 : 2;
++    if (!rc && ++seasons<limit) { qa_prepared=false; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{qa_busy=false;}); return; }
++    if (rc == 1) { qa_busy = false; return; }
++    fflush(NULL);
++    _exit(rc);
++}
+ static const char *link_path(const char *dir) { static char s[1100]; snprintf(s, sizeof s, "%s/editor.sock", dir); return s; }   // the app looks here
+ __attribute__((constructor)) static void editor_main(void) {
+@@ -114,4 +169,14 @@
+         }
+         if (pre) { int bad = preflight(); if (getenv("OOTP_EDITOR_SERVE") && !remote_serve_until_left(link_path(dir), 20)) bad++; _exit(bad ? 1 : 0); }
++        const char *qa = getenv("OOTP_EDITOR_LIVE_QA");
++        if (qa && (!strcmp(qa, "bullpen-qa-a") || !strcmp(qa, "bullpen-qa-b"))) {
++            qa_expected = qa;
++            if (getenv("OOTP_QA_ADVANCE")) roster_qa_init_advance();
++            uintptr_t monitor = sym("__ZN13APP_FRAMEWORK7monitorEv");
++            if (!monitor || !hook_function(monitor, qa_monitor, (void **)&qa_orig_monitor)) {
++                fputs("QA_ERROR native monitor unavailable\n", stderr);
++                _exit(6);
++            }
++        }
+         core_release_symbols();
+         panel_install();
+--- a/src/roster.c
++++ b/src/roster.c
+@@ -628,2 +628,230 @@
+     return true;
+ }
++#include <unistd.h>
++static uint8_t (*qa_advance_world)(void *, uint8_t);
++static const uint8_t *(*qa_get_stats)(const void *, int);
++#include "event.h"
++#include <time.h>
++static uint8_t *qa_pending;
++static const void *qa_message;
++static bool qa_delegate_dfa;
++static int qa_pause(void) {
++    static QAGate gate;
++    int waiting=gate.waiting;
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC,&t);
++    QAGateResult action=qa_gate(&gate,*qa_pending,t.tv_sec+t.tv_nsec*1e-9);
++    if (action==QA_RUN) return 0;
++    int y,m,d; g_date(&y,&m,&d);
++    if(action==QA_RESUME) {
++        fprintf(stderr,"QA_RESUME date=%d-%02d-%02d\n",y,m,d);
++        return 0;
++    }
++    if(!waiting) {
++        char msg[2048]={0};
++        if(qa_message && rdptr(qa_message,8)) g_decode(rdptr(qa_message,8),msg,sizeof msg);
++        fprintf(stderr,"QA_WAIT date=%d-%02d-%02d message=%s\n",y,m,d,msg);
++        if (*qa_pending==1 && qa_notice(msg) && strlen(msg)<sizeof msg-1) {
++            fprintf(stderr,"QA_NOTICE date=%d-%02d-%02d\n",y,m,d);
++            *qa_pending=0;
++        } else if (*qa_pending==1 && qa_dfa_deadline(msg)) {
++            static int last;
++            int date=y*10000+m*100+d;
++            if(last==date) {
++                fputs("QA_ERROR DFA still unresolved after manager action\n",stderr);
++                return 8;
++            }
++            last=date;
++            qa_delegate_dfa=true;
++            *qa_pending=0;
++        }
++    }
++    if(action==QA_TIMEOUT) {
++        fprintf(stderr,"QA_ERROR event unresolved date=%d-%02d-%02d\n",y,m,d);
++        return 8;
++    }
++    return 1;
++}
++void roster_qa_init_advance(void) {
++    qa_pending=(void*)sym("__ZN13APP_FRAMEWORK13request_eventE");
++    qa_message=(void*)sym("__ZN13APP_FRAMEWORK13event_messageE");
++    if(!qa_pending) { fputs("QA_ERROR no event state\n",stderr); _exit(6); }
++    qa_advance_world = (void *)sym("__ZN5WORLD13advance_worldEh");
++    qa_get_stats = (void *)sym("__ZNK4TEAM9get_statsEi");
++}
++
++// 0 ready, 1 more simulation days needed, 3 game would not advance the copy.
++int roster_qa_prepare_season(void) {
++    static int advanced;
++    static bool tried_roster_setup, delegated;
++    enum { CONTROL_OFFSET = 0x23d, CONTROL_BYTES = 0x15 };
++    static uint8_t prior_control[CONTROL_BYTES];
++    uint8_t *manager = rdptr(g_solo_db(), DB_MANAGER);
++    if (!qa_advance_world || !manager) return 3;
++    if (!delegated) {
++        memcpy(prior_control, manager + CONTROL_OFFSET, CONTROL_BYTES);
++        memset(manager + CONTROL_OFFSET, 1, CONTROL_BYTES);
++        delegated = true;
++        fputs("QA_PREP delegated the copied team's decisions to the game's AI for offseason simulation\n", stderr);
++    }
++    for (int slice = 0; slice < 8; slice++) {
++        int pause=qa_pause(); if(pause) return pause;
++        uint8_t *lg, *team = my_club(&lg);
++        if (!team) return 3;
++        uint8_t *aff = highest_minor_fn(team);
++        uint8_t *alg = aff ? g_league(rd32(aff, TEAM_LEAGUE)) : NULL;
++        int y, m, d;
++        g_date(&y, &m, &d);
++        static int winter;
++        if (m==11 && d==25 && winter!=y) { winter=y; return 4; }
++        if (lg[LG_PHASE] == PHASE_SEASON && (getenv("OOTP_QA_SEASON") || (alg && alg[LG_PHASE] == PHASE_SEASON))) {
++            memcpy(manager + CONTROL_OFFSET, prior_control, CONTROL_BYTES);
++            fputs("QA_PREP restored the copied team's original control settings\n", stderr);
++            if (!active_full_fn(team)) {
++                fputs("QA_PREP filling clone roster using game AI's native active-roster builder\n", stderr);
++                make_active_fn(team, 1);
++            }
++            fprintf(stderr, "QA_PREP ready after %d game-simulated days, %d-%02d-%02d\n", advanced, y, m, d);
++            advanced=0; tried_roster_setup=delegated=false;
++            return 0;
++        }
++        if (advanced >= 240) {
++            fputs("QA_SKIP in-season state not reached within 240 game days\n", stderr);
++            return 3;
++        }
++        if (advanced % 30 == 0)
++            fprintf(stderr, "QA_PREP simulating copy: days=%d date=%d-%02d-%02d\n", advanced, y, m, d);
++        void *world = rdptr(g_solo_db(), DB_WORLD);
++        if (!world) return 3;
++        qa_delegate_dfa=false; // offseason already delegated
++        uint8_t result = qa_advance_world(world, 1);
++        int yy, mm, dd;
++        g_date(&yy, &mm, &dd);
++        if (yy == y && mm == m && dd == d) {
++            if (*qa_pending) return qa_pause();
++            if (!tried_roster_setup) {
++                tried_roster_setup = true;
++                fprintf(stderr, "QA_PREP game stopped at %d-%02d-%02d (return=%u); trying native roster setup\n", y, m, d, result);
++                minor_auto_fn(team, 0);
++                make_active_fn(team, 1);
++                roles_apply_after_moves();
++                return 1;
++            }
++            fprintf(stderr, "QA_SKIP native day advance did not progress at %d-%02d-%02d (return=%u)\n", y, m, d, result);
++            return 3;
++        }
++        advanced++;
++    }
++    return 1;
++}
++
++void roster_qa_season_options(void) {
++    const char *save = g_save_raw();
++    SaveOptions options = store_options(save);
++    options.fa_accept = 1;
++    options.arbitration_club = 1;
++    options.no_demotion_refusal = 1;
++    options.lab_critical = 0;
++    options.no_waiver_claims = 1;
++    options.trade_auto = 1;
++    options.draft_auto = 1;
++    options.iafa_accept = 1;
++    options.il_auto = 1;
++    options.pen_rotate = 1;
++    store_set_options(save, options);
++    fprintf(stderr, "QA_SEASON_OPTIONS fa=1 arbitration=1 demotion=1 lab=0 waiver=1 trade=1 draft=1 iafa=1 il=1 bullpen=1\n");
++}
++
++int roster_qa_full_season(void) {
++    enum { CONTROL_OFFSET = 0x23d, CONTROL_BYTES = 0x15, LG_GAMES = 0x3dc,
++           TS_WINS = 0x882, TS_LOSSES = 0x884 };
++    static unsigned days, delegated_days;
++    static int expected, initial_w, initial_l, regular_w, regular_l;
++    static bool started, regular_done;
++    for (int slice = 0; slice < 8; slice++) {
++        int pause=qa_pause(); if(pause) return pause;
++        uint8_t *lg, *team = my_club(&lg);
++        void *db = g_solo_db();
++        void *world = db ? rdptr(db, DB_WORLD) : NULL;
++        uint8_t *manager = db ? rdptr(db, DB_MANAGER) : NULL;
++        const uint8_t *stats = team && qa_get_stats ? qa_get_stats(team, 0) : NULL;
++        if (!team || !stats || !world || !manager) return 7;
++        int wins = rd16(stats, TS_WINS), losses = rd16(stats, TS_LOSSES);
++        int y, m, d;
++        g_date(&y, &m, &d);
++        unsigned phase = lg[LG_PHASE];
++        if (!started) {
++            started = true;
++            expected = rd16(lg, LG_GAMES);
++            initial_w = wins;
++            initial_l = losses;
++            fprintf(stderr, "QA_SEASON_START date=%d-%02d-%02d phase=%u W=%d L=%d scheduled=%d\n",
++                    y, m, d, phase, wins, losses, expected);
++        }
++        static int deadline;
++        if (m==7 && d==22 && deadline!=y) { deadline=y; return 4; }
++        if (m==10 && d==15) {
++            static R5Row cand[400],weak[200]; int nw,open;
++            fprintf(stderr,"QA_RULE5 candidates=%d\n",roster_rule5(cand,400,weak,200,&nw,&open));
++        }
++        if (!regular_done && phase != PHASE_SEASON) {
++            regular_done = true;
++            regular_w = wins;
++            regular_l = losses;
++            fprintf(stderr, "QA_SEASON_REGULAR_DONE date=%d-%02d-%02d phase=%u W=%d L=%d newly_played=%d\n",
++                    y, m, d, phase, wins, losses, wins + losses - initial_w - initial_l);
++        }
++        if (regular_done && phase != 3) {
++            int played = regular_w + regular_l - initial_w - initial_l;
++            bool passed = initial_w == 0 && initial_l == 0 && expected > 0 && played >= expected;
++            fprintf(stderr, "QA_SEASON_RESULT status=%s date=%d-%02d-%02d final_phase=%u days=%u scheduled=%d newly_played=%d W=%d L=%d delegated_days=%u\n",
++                    passed ? "PASS" : "INCOMPLETE", y, m, d, phase, days, expected, played, regular_w, regular_l, delegated_days);
++            days=delegated_days=0; started=regular_done=false;
++            return passed ? 0 : 9;
++        }
++        if (days >= 260) return 8;
++        if (days % 30 == 0)
++            fprintf(stderr, "QA_SEASON_PROGRESS day=%u date=%d-%02d-%02d phase=%u W=%d L=%d\n", days, y, m, d, phase, wins, losses);
++        uint8_t result;
++        if (qa_delegate_dfa) {
++            uint8_t saved[CONTROL_BYTES];
++            memcpy(saved,manager+CONTROL_OFFSET,sizeof saved);
++            memset(manager+CONTROL_OFFSET,1,sizeof saved);
++            result=qa_advance_world(world,1);
++            memcpy(manager+CONTROL_OFFSET,saved,sizeof saved);
++            qa_delegate_dfa=false;
++            int ny,nm,nd;
++            g_date(&ny,&nm,&nd);
++            bool restored=manager==rdptr(g_solo_db(),DB_MANAGER) &&
++                !memcmp(manager+CONTROL_OFFSET,saved,sizeof saved);
++            fprintf(stderr,"QA_DFA date=%d-%02d-%02d next=%d-%02d-%02d restored=%d\n",y,m,d,ny,nm,nd,restored);
++            if (!restored || (ny==y && nm==m && nd==d)) return 8;
++            delegated_days++;
++        } else result=qa_advance_world(world,1);
++        int yy, mm, dd;
++        g_date(&yy, &mm, &dd);
++        if (yy == y && mm == m && dd == d) {
++            if (*qa_pending) return qa_pause();
++            uint8_t prior_control[CONTROL_BYTES];
++            memcpy(prior_control, manager + CONTROL_OFFSET, CONTROL_BYTES);
++            memset(manager + CONTROL_OFFSET, 1, CONTROL_BYTES);
++            fprintf(stderr, "QA_SEASON_RETRY date=%d-%02d-%02d phase=%u native_return=%u\n", y, m, d, phase, result);
++            minor_auto_fn(team, 0);
++            make_active_fn(team, 1);
++            roles_apply_after_moves();
++            fprintf(stderr,"QA_ROSTER_REBUILD active_full=%d\n",active_full_fn(team));
++            result = qa_advance_world(world, 1);
++            memcpy(manager + CONTROL_OFFSET, prior_control, CONTROL_BYTES);
++            g_date(&yy, &mm, &dd);
++            if (yy == y && mm == m && dd == d) {
++                if (*qa_pending) return qa_pause();
++                fprintf(stderr, "QA_SEASON_STALLED date=%d-%02d-%02d day=%u phase=%u W=%d L=%d native_return=%u\n",
++                        y, m, d, days, phase, wins, losses, result);
++                return 8;
++            }
++            delegated_days++;
++        }
++        days++;
++    }
++    return 1;
++}
+--- a/src/stove.m
++++ b/src/stove.m
+@@ -1768,4 +1768,5 @@
+     F->payroll=club.payroll;
+     ClubFunds funds=club.funds;
++    if (getenv("OOTP_QA_NO_FUNDS")) funds.valid=false;
+     F->room=funds.room;
+     F->native_reserved=funds.reserved;
+--- a/src/ui.m
++++ b/src/ui.m
+@@ -614,2 +614,75 @@
+     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) { return e.keyCode == 53 /* esc */ && e.window && profile_close(e.window) ? nil : e; }];
+ }
++static void qa_wait_compare(int left,void (^done)(void)) {
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
++        NSString *detail=editor.stoveDetail.string;
++        BOOL complete=editor.stoveReady && !editor.stoveBusy &&
++            ([detail containsString:@"라인업 재배치"] || [detail containsString:@"남은 정규시즌 일정이 없어"]);
++        if (complete || left<=1) { done(); return; }
++        if (left%10==0 && !editor.stoveBusy) [editor compareAdditions:nil];
++        qa_wait_compare(left-1,done);
++    });
++}
++static void qa_frame(NSString *name) {
++    NSView *view=editor.window.contentView;
++    [view layoutSubtreeIfNeeded];
++    NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
++    if (!rep) return;
++    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
++    NSString *dir=[NSString stringWithUTF8String:getenv("OOTP_EDITOR_DATA")];
++    NSData *png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
++    [png writeToFile:[dir stringByAppendingPathComponent:name] atomically:YES];
++}
++void qa_market(void (^done)(void)) {
++    ensure_editor();
++    [editor.tabs selectTabViewItemWithIdentifier:@"스토브리그"];
++    [editor compareAdditions:nil];
++    qa_wait_compare(45,^{
++        int y,m,d; g_date(&y,&m,&d);
++        fprintf(stderr,"QA_MARKET date=%d-%02d-%02d ready=%d compare=%d pair=%d\n",
++            y,m,d,editor.stoveReady,[editor.stoveDetail.string containsString:@"라인업 재배치"],
++            [editor.stoveDetail.string containsString:@"이후 검토"]);
++        done();
++    });
++}
++void qa_compare(void (^done)(void)) {
++    int seen=0;
++    int changes=focus_assign_now(&seen);
++    fprintf(stderr,"QA_FOCUS players=%d changed=%d\n",seen,changes);
++    fprintf(stderr,"QA_F9 visible=%d\n",editor.window.visible);
++    ensure_editor();
++    [editor.tabs selectTabViewItemWithIdentifier:@"로스터 관리"];
++    qa_frame(@"roster.png");
++    fprintf(stderr,"QA_ROSTER tab=%s rows=%lu\n",[[editor.tabs.selectedTabViewItem identifier] UTF8String],(unsigned long)editor.rosterTables.firstObject.rows.count);
++    [editor.tabs selectTabViewItemWithIdentifier:@"스토브리그"];
++    [editor compareAdditions:nil];
++    qa_wait_compare(45,^{
++        NSString *t=editor.stoveDetail.string;
++        fprintf(stderr,"QA_COMPARE ready=%d sets=%d note=%s text=%.900s\n",editor.stoveReady,editor.stoveReady ? [editor stove]->nsets:0,editor.stoveNote.stringValue.UTF8String,t.UTF8String);
++        BOOL ok=[t containsString:@"라인업 재배치"] && [t containsString:@"현재 제안 잔액"];
++        if (ok) {
++            NSData *before=editor.compareInput;
++            [editor compareAdditions:nil];
++            fprintf(stderr,"QA_CACHE hit=%d\n",editor.compareInput==before && [editor.stoveDetail.string isEqual:t]);
++            qa_frame(@"stove.png");
++        }
++        const char *limit=getenv("OOTP_QA_SEASONS");
++        if (limit && !strcmp(limit,"1")) {
++            setenv("OOTP_QA_NO_FUNDS","1",1);
++            [editor analyzeStove:nil];
++            unsetenv("OOTP_QA_NO_FUNDS");
++            fprintf(stderr,"QA_FINANCE blocked=%d\n",!editor.stoveReady && [editor stove] && [editor stove]->financeUnavailable);
++        }
++        if (!editor.stoveBusy && [editor stove] && (editor.stoveReady || [editor stove]->financeUnavailable)) {
++            [editor saveProjection:nil];
++            fprintf(stderr,"QA_SAVED year=%d saved=%d\n",[editor stove]->fin.year,[editor.stoveDetail.string containsString:@"첫 예측을 저장"]);
++            [editor showProjection:nil];
++        }
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1*NSEC_PER_SEC),dispatch_get_main_queue(),^{
++            qa_frame(@"history.png");
++            fprintf(stderr,"QA_HISTORY preserved=%d\n",![editor.stoveDetail.string containsString:@"라인업 재배치"]);
++            fflush(NULL);
++            [editor.window orderOut:nil]; done();
++        });
++    });
++}

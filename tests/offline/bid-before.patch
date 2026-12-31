@@ -1,0 +1,70 @@
+--- a/src/planning/club_policy.h
++++ b/src/planning/club_policy.h
+@@ -90,11 +90,11 @@
+ // A competing offer can use part of the advantage over the next-best
+ // plan. Split residual money across simultaneous bids, including future years.
+ static inline double bid_step(double price,int years,double marginal,double free_share,
+-                              double budget,double room,double per_win,double tax) {
++                              double budget,double room,double per_win,double tax,bool own) {
+     if (!(price>0 && years>0 && marginal>0 && free_share>0 && budget>0 && per_win>0)) return 0;
+     double capacity=club_unit(room/(12*per_win));
+     double surplus=club_unit((room-8*per_win)/(.25*budget));
+-    double fraction=.15+.35*capacity+.20*surplus;
++    double fraction=.15+.35*capacity+.20*surplus+(own?.10:0);
+     return fmin(free_share,fmin(.25*price,fraction*marginal/(years*(1+fmax(0,tax)))));
+ }
+ 
+--- a/src/planning/optimizer.c
++++ b/src/planning/optimizer.c
+@@ -242,37 +242,11 @@
+     }
+     j->items[i]=original;
+     return original.aav+low*unit;
+-}
+-
+-// Estimate the lineup loss if this offer fails and no substitute signs.
+-// The independently optimized alternative still sets the hard ceiling.
+-static double bid_priority(const PlanJob *j,int index) {
+-    const Ctx *f=&j->funds;
+-    if (!(f->G>0 && f->line>0 && f->line<f->G)) return 0;
+-    uint8_t missing[MAXI];
+-    memcpy(missing,j->selected,sizeof missing);
+-    missing[index]=0;
+-    double priority=0,weights=0;
+-    // Discount later years. Two lost wins count as a full regular,
+-    // with half the priority retained for clubs above the playoff line.
+-    for (int k=0;k<j->items[index].years && k<3;k++) {
+-        double wins=projected_wins(&j->view,missing,k);
+-        if (!isfinite(wins)) return 0;
+-        double weight=1.0/(k+1);
+-        double need=club_unit((f->line-wins)/(.1*f->G));
+-        double impact=club_unit((j->best.wins[k]-wins)/2);
+-        // Respect the chosen development window. For a rebuilding club
+-        // a rental cannot consume a premium intended for later seasons.
+-        double timing=f->wk[0]<1 ? club_unit(f->wk[k]) : 1;
+-        priority+=weight*(.5+.5*need)*impact*timing;
+-        weights+=weight;
+-    }
+-    return weights>0 ? priority/weights : 0;
+ }
+ 
+ int plan_competing_bid(const PlanJob *j,int index,double marginal,int ceiling) {
+     const Item *it=&j->items[index];
+-    if (it->st || it->later || it->topt || it->years<1 || it->years>HY || it->aav<=0 || !j->selected[index] ||
++    if (it->st || it->later || it->topt || it->years>HY || !j->selected[index] ||
+         (it->type!=IT_SIGN && it->type!=IT_RESIGN) || ceiling<=it->aav) return it->aav;
+     const Ctx *f=&j->funds;
+     double room=f->room0-plan_offers(&j->view,j->selected);
+@@ -286,11 +260,7 @@
+         if (!k) left=fmin(left,room);
+         share=fmin(share,left*it->aav/fmax(it->aav,simultaneous));
+     }
+-    double step=bid_step(it->aav,it->years,marginal,share,f->budget,room,f->dpw,f->tax_rate);
+-    if (share>0 && marginal>0) {
+-        double range=ceiling-it->aav;
+-        step=fmax(step,fmin(share,range*.85*bid_priority(j,index)));
+-    }
++    double step=bid_step(it->aav,it->years,marginal,share,f->budget,room,f->dpw,f->tax_rate,it->type==IT_RESIGN);
+     return (int)fmin(ceiling,it->aav+floor(step/50000)*50000);
+ }
+ 
