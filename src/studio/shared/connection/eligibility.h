@@ -5,7 +5,8 @@
 #include <stddef.h>
 
 /*
- * Modern MLB single-player eligibility policy, shared by Assistant and Editor.
+ * MLB single-player eligibility policy, shared by Assistant and Editor. A modern
+ * standard start needs modern MLB; a historical start needs historical MLB.
  *
  * Callers supply evidence, never guesses: leave a field UNKNOWN (zero) unless
  * it was positively confirmed. Do not derive evidence from dates or names.
@@ -112,9 +113,13 @@ studio_eligibility_evaluate(const StudioEligibilityInput *input)
         return STUDIO_ELIGIBILITY_DENIED_TEAM;
     if (input->parent != STUDIO_PARENT_CONFIRMED_MLB)
         return STUDIO_ELIGIBILITY_DENIED_PARENT;
-    if (input->start != STUDIO_START_MODERN_STANDARD)
+    if (input->start != STUDIO_START_MODERN_STANDARD &&
+        input->start != STUDIO_START_HISTORICAL)
         return STUDIO_ELIGIBILITY_DENIED_START;
-    if (input->league != STUDIO_LEAGUE_MODERN_MLB)
+    /* The league must be the one that belongs to the start. */
+    if (input->league != (input->start == STUDIO_START_HISTORICAL
+                              ? STUDIO_LEAGUE_HISTORICAL_MLB
+                              : STUDIO_LEAGUE_MODERN_MLB))
         return STUDIO_ELIGIBILITY_DENIED_LEAGUE;
     return STUDIO_ELIGIBILITY_ALLOWED;
 }
