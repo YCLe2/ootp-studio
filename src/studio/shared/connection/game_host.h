@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 /*
- * Reads the managed team, teams, leagues and players of OOTP 27.6.90 (macOS
+ * Reads the managed team, teams, leagues, players and season lines of OOTP 27.6.90 (macOS
  * x86_64) from the memory of the current process. It never calls a game function
  * and never writes. Copies go through the kernel, so a stale pointer fails the
  * request instead of crashing the game.
@@ -108,7 +108,8 @@ void studio_game_host_watch(StudioGameHost *host);
  * The generation changes when the watch above saw or may have missed a close or
  * load, when the save cannot be read, or when the database, manager, team or league
  * objects move. A new team or league also changes it, which only makes the client
- * ask again. It never returns to an earlier value. A game that was created but not
+ * ask again. It never returns to an earlier value. Season lines do not change it:
+ * they change during a game date. A game that was created but not
  * yet loaded from its save is refused.
  */
 StudioReadonlyProvider studio_game_host_provider(StudioGameHost *host);

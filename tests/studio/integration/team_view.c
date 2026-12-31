@@ -162,7 +162,7 @@ static void test_failures(void)
 {
     static const StudioReadonlyCode codes[] = {
         STUDIO_READONLY_DENIED, STUDIO_READONLY_STALE, STUDIO_READONLY_PROVIDER_ERROR,
-        STUDIO_READONLY_BAD_VERSION, STUDIO_READONLY_SCAN_LIMIT};
+        STUDIO_READONLY_BAD_VERSION, STUDIO_READONLY_TOO_MANY_LINES};
     for (int step = 0; step < 2; step++) {
         open_game();
         const uint64_t snapshot = view.snapshot;

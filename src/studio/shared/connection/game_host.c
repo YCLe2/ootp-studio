@@ -27,6 +27,7 @@ enum {
     LEAGUE_NAME = 0x48,           /* "name" */
     LEAGUE_ABBREVIATION = 0x60,   /* "abbr" */
     LEAGUE_ORIGINAL_NAME = 0xf0,  /* LEAGUE::is_default_league */
+    LEAGUE_SEASON = 0x4644,       /* DATABASE::get_league_season; "season_year" */
     LEAGUE_ID = 0x4e80,           /* "league_id" */
 
     TEAM_LEAGUE = 0x120,    /* "league_id" */
@@ -45,6 +46,20 @@ enum {
     PLAYER_TEAM = 0x58,     /* "team_id" */
     PLAYER_ID = 0xb4,       /* "player_id" */
     PLAYER_DELETED = 0xb8,  /* DB_DUMP_ENGINE::dump */
+    PLAYER_POSITION = 0xcb0, /* "position" */
+    PLAYER_BATTING = 0x1348, /* pointers to season lines, their count at +0xc */
+    PLAYER_PITCHING = 0x1448,
+    LINES_COUNT = 0xc,
+
+    LINE_YEAR = 0x20,       /* The same in both kinds of line. */
+    LINE_TEAM = 0x24,
+    LINE_LEAGUE = 0x2c,
+    LINE_LEVEL = 0x30,
+    LINE_SPLIT = 0x31,
+    LINE_BATTING_END = 0x53,
+    LINE_PITCHING_END = 0x5f,
+    SPLIT_ALL = 1,          /* 2 and 3 are against left and right */
+    MAX_PLAYER_LINES = 5000, /* of all seasons; 88 is the most seen */
 
     ATTEMPTS = 3, /* to find the game not changing a table */
 
@@ -649,6 +664,219 @@ static bool read_players(StudioGameHost *host)
     return true;
 }
 
+static int32_t read16(const uint8_t *p)
+{
+    int16_t value;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+static int32_t read32(const uint8_t *p)
+{
+    int32_t value;
+    memcpy(&value, p, sizeof value);
+    return value;
+}
+
+/* The names are the columns of the export "players_career_batting_stats". */
+static void read_batting(const uint8_t *line, int32_t *counts)
+{
+    counts[STUDIO_BATTING_G] = read16(line + 0x46);  /* "g" */
+    counts[STUDIO_BATTING_PA] = read16(line + 0x3a); /* "pa" */
+    counts[STUDIO_BATTING_AB] = read16(line + 0x34); /* "ab" */
+    counts[STUDIO_BATTING_H] = read16(line + 0x36);  /* "h" */
+    counts[STUDIO_BATTING_2B] = line[0x4a];          /* "d" */
+    counts[STUDIO_BATTING_3B] = line[0x4b];          /* "t" */
+    counts[STUDIO_BATTING_HR] = line[0x4c];          /* "hr" */
+    counts[STUDIO_BATTING_BB] = read16(line + 0x42); /* "bb", "ibb" included */
+    counts[STUDIO_BATTING_SO] = read16(line + 0x38); /* "k" */
+    counts[STUDIO_BATTING_HBP] = line[0x52];         /* "hp" */
+    counts[STUDIO_BATTING_SF] = line[0x51];          /* "sf" */
+}
+
+/* "players_career_pitching_stats" */
+static void read_pitching(const uint8_t *line, int32_t *counts)
+{
+    counts[STUDIO_PITCHING_G] = line[0x4f];            /* "g" */
+    counts[STUDIO_PITCHING_GS] = line[0x50];           /* "gs" */
+    /* "outs": whole innings "ip" and the outs beyond them, "ipf". The game would add
+     * up 7 of those too; here it is no number of innings. */
+    const int32_t innings = read16(line + 0x34);
+    const uint8_t outs = line[0x4e];
+    counts[STUDIO_PITCHING_OUTS] =
+        innings < 0 || outs > 2 ? STUDIO_READONLY_BAD_COUNT : innings * 3 + outs;
+    counts[STUDIO_PITCHING_H] = read16(line + 0x3a);   /* "ha" */
+    counts[STUDIO_PITCHING_HR] = line[0x59];           /* "hra" */
+    counts[STUDIO_PITCHING_BB] = read16(line + 0x42);  /* "bb" */
+    counts[STUDIO_PITCHING_SO] = read16(line + 0x3c);  /* "k" */
+    counts[STUDIO_PITCHING_HBP] = line[0x5e];          /* "hp" */
+    counts[STUDIO_PITCHING_ER] = read16(line + 0x46);  /* "er" */
+}
+
+static bool has_excluded(const StudioReadonlyStats *stats, uint32_t position,
+                         int32_t kind, int32_t league_id)
+{
+    for (uint32_t i = 0; i < stats->line_count; i++)
+        if (stats->lines[i].status == STUDIO_READONLY_LINE_EXCLUDED &&
+            stats->lines[i].player == position && stats->lines[i].kind == kind &&
+            stats->lines[i].league_id == league_id)
+            return true;
+    return false;
+}
+
+/* Adds the player's lines of the season to out. */
+static StudioReadonlyCode copy_lines(const StudioTeamSnapshot *snapshot,
+                                     uint64_t player, uint32_t position, int32_t kind,
+                                     StudioReadonlyStats *out)
+{
+    const bool batting = kind == STUDIO_READONLY_BATTING;
+    const uint64_t field = player + (batting ? PLAYER_BATTING : PLAYER_PITCHING);
+    StudioReadonlyCode code = STUDIO_READONLY_OK;
+    uint64_t table;
+    int32_t count;
+    if (!copy(field, &table, 8) || !copy(field + LINES_COUNT, &count, 4))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    if (count == 0)
+        return STUDIO_READONLY_OK;
+    uint64_t *pointers = read_pointers(table, count, MAX_PLAYER_LINES);
+    if (pointers == NULL)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t line[LINE_PITCHING_END] = {0};
+        if (pointers[i] == 0)
+            continue;
+        if (!copy(pointers[i] + LINE_YEAR, line + LINE_YEAR,
+                  (batting ? LINE_BATTING_END : LINE_PITCHING_END) - LINE_YEAR)) {
+            code = STUDIO_READONLY_PROVIDER_ERROR;
+            break;
+        }
+        if (read16(line + LINE_YEAR) != out->season || line[LINE_SPLIT] != SPLIT_ALL)
+            continue;
+        const int32_t league_id = read32(line + LINE_LEAGUE);
+        const char *name = studio_team_league_name(snapshot, league_id);
+        if (name == NULL && has_excluded(out, position, kind, league_id))
+            continue;
+        if (out->line_count == STUDIO_READONLY_MAX_STATS_LINES) {
+            code = STUDIO_READONLY_TOO_MANY_LINES;
+            break;
+        }
+        const uint32_t k = out->line_count++;
+        out->lines[k].player = position;
+        out->lines[k].kind = kind;
+        out->lines[k].league_id = league_id;
+        out->lines[k].status = STUDIO_READONLY_LINE_EXCLUDED;
+        if (name == NULL)
+            continue;
+        out->lines[k].status = STUDIO_READONLY_LINE_OK;
+        out->lines[k].team_id = read32(line + LINE_TEAM);
+        out->lines[k].level = line[LINE_LEVEL];
+        (batting ? read_batting : read_pitching)(line, out->lines[k].counts);
+        strlcpy(out->lines[k].league_name, name, sizeof out->lines[k].league_name);
+    }
+    free(pointers);
+    return code;
+}
+
+/* The club's league and its season. */
+static bool copy_season(const StudioGameHost *host, const Header *header,
+                        int32_t team_id, uint32_t seasons_back, StudioReadonlyStats *out)
+{
+    const StudioTeamSnapshot *snapshot = &host->snapshot;
+    bool found = false;
+    for (size_t i = 0; i < snapshot->team_count; i++)
+        if (snapshot->teams[i].team_id == team_id)
+            out->league_id = snapshot->teams[i].league_id;
+    uint64_t *leagues =
+        read_pointers(header->leagues, header->league_count, STUDIO_TEAM_MAX_LEAGUES);
+    for (int32_t i = 0; leagues != NULL && !found && i < header->league_count; i++) {
+        int32_t id;
+        uint8_t deleted;
+        if (leagues[i] == 0)
+            continue;
+        if (!copy(leagues[i] + LEAGUE_DELETED, &deleted, 1) ||
+            !copy(leagues[i] + LEAGUE_ID, &id, 4))
+            break;
+        found = !deleted && id == out->league_id &&
+                copy(leagues[i] + LEAGUE_SEASON, &out->current_season, 4);
+    }
+    free(leagues);
+    if (!found || out->current_season < 1000 || out->current_season > 9999)
+        return false;
+    out->season = out->current_season - (int32_t)seasons_back;
+    return true;
+}
+
+/* One copy of everything that is asked for. */
+static StudioReadonlyCode copy_stats(const StudioGameHost *host, int32_t team_id,
+                                     const StudioReadonlyStatsQuery *query,
+                                     StudioReadonlyStats *out)
+{
+    enum { SIZE = PLAYER_DELETED + 1 - PLAYER_BIRTH };
+    Header header;
+    uint64_t table;
+    int32_t size;
+    memset(out, 0, sizeof *out);
+    if (!read_header(host, &header) || hash_header(&header) != host->header ||
+        !copy_season(host, &header, team_id, query->seasons_back, out) ||
+        !copy(header.database + DB_PLAYERS, &table, 8) || table == 0 ||
+        !copy(header.database + DB_PLAYER_COUNT, &size, 4))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    for (uint32_t i = 0; i < query->player_count; i++) {
+        const int32_t id = query->player_ids[i];
+        uint8_t raw[SIZE], position;
+        uint64_t player;
+        /* Player 1 is in the first place, and so on; the ID there is checked. */
+        if (id <= 0 || id > size)
+            return STUDIO_READONLY_NOT_ON_TEAM;
+        if (!copy(table + (uint64_t)(id - 1) * 8, &player, 8))
+            return STUDIO_READONLY_PROVIDER_ERROR;
+        if (player == 0)
+            return STUDIO_READONLY_NOT_ON_TEAM;
+        if (!copy(player + PLAYER_BIRTH, raw, sizeof raw) ||
+            !copy(player + PLAYER_POSITION, &position, 1) ||
+            read32(raw + (PLAYER_ID - PLAYER_BIRTH)) != id)
+            return STUDIO_READONLY_PROVIDER_ERROR;
+        if (read32(raw + (PLAYER_TEAM - PLAYER_BIRTH)) != team_id ||
+            raw[PLAYER_RETIRED - PLAYER_BIRTH] ||
+            raw[PLAYER_FREE_AGENT - PLAYER_BIRTH] || raw[PLAYER_DELETED - PLAYER_BIRTH])
+            return STUDIO_READONLY_NOT_ON_TEAM;
+        out->players[i].player_id = id;
+        out->players[i].birth_date = read_date(raw);
+        out->players[i].position = position;
+        out->player_count++;
+        for (int32_t kind = STUDIO_READONLY_BATTING; kind <= STUDIO_READONLY_PITCHING;
+             kind++) {
+            const StudioReadonlyCode code =
+                copy_lines(&host->snapshot, player, i, kind, out);
+            if (code != STUDIO_READONLY_OK)
+                return code;
+        }
+    }
+    return STUDIO_READONLY_OK;
+}
+
+/* As with the players: only two equal copies in a row count, refusals included. */
+static StudioReadonlyCode read_stats(void *user, int32_t team_id,
+                                     const StudioReadonlyStatsQuery *query,
+                                     StudioReadonlyStats *out)
+{
+    StudioGameHost *host = user;
+    StudioReadonlyStats second;
+    if (host == NULL || query == NULL || out == NULL || host->database == 0 ||
+        team_id != host->snapshot.managed_team_id)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    StudioReadonlyCode code = copy_stats(host, team_id, query, out);
+    for (int i = 0; i < ATTEMPTS; i++) {
+        const StudioReadonlyCode again = copy_stats(host, team_id, query, &second);
+        if (again == code && memcmp(out, &second, sizeof second) == 0)
+            return same_session(host, host->session) ? code
+                                                     : STUDIO_READONLY_PROVIDER_ERROR;
+        code = again;
+        *out = second;
+    }
+    return STUDIO_READONLY_PROVIDER_ERROR;
+}
+
 static bool read_context(void *user, StudioReadonlyContext *out)
 {
     StudioGameHost *host = user;
@@ -695,5 +923,5 @@ void studio_game_host_stop(StudioGameHost *host)
 
 StudioReadonlyProvider studio_game_host_provider(StudioGameHost *host)
 {
-    return (StudioReadonlyProvider){host, read_context, next_player};
+    return (StudioReadonlyProvider){host, read_context, next_player, read_stats};
 }

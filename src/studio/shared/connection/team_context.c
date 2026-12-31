@@ -58,6 +58,17 @@ static StudioLeagueEvidence find_league(const StudioTeamSnapshot *snapshot,
     return STUDIO_LEAGUE_SUPPORTED;
 }
 
+const char *studio_team_league_name(const StudioTeamSnapshot *snapshot,
+                                    int32_t league_id)
+{
+    if (find_league(snapshot, league_id) != STUDIO_LEAGUE_SUPPORTED)
+        return NULL;
+    size_t i = 0;
+    while (snapshot->leagues[i].league_id != league_id)
+        i++;
+    return snapshot->leagues[i].name;
+}
+
 static bool read_context(void *user, StudioReadonlyContext *out)
 {
     const StudioTeamSnapshot *snapshot = user;
@@ -113,5 +124,9 @@ StudioReadonlyProvider
 studio_team_context_provider(const StudioTeamSnapshot *snapshot)
 {
     /* The callbacks only read; the cast fits the provider's untyped pointer. */
-    return (StudioReadonlyProvider){(void *)snapshot, read_context, next_player};
+    return (StudioReadonlyProvider){
+        .user = (void *)snapshot,
+        .read_context = read_context,
+        .next_player = next_player
+    };
 }

@@ -71,9 +71,13 @@ typedef struct {
  *
  * next_player returns raw rows of every team. Use the provider only through
  * studio_readonly_handle or studio_readonly_serve, which check eligibility
- * first and select the managed team's players.
+ * first and select the managed team's players. It has no season stats.
  */
 StudioReadonlyProvider
 studio_team_context_provider(const StudioTeamSnapshot *snapshot);
+
+/* The league's name, or NULL if it is the KBO or not exactly one named league. */
+const char *studio_team_league_name(const StudioTeamSnapshot *snapshot,
+                                    int32_t league_id);
 
 #endif

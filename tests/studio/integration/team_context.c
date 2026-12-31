@@ -132,7 +132,7 @@ static StudioReadonlyReply ask(const StudioTeamSnapshot *snapshot,
                                unsigned *player_calls)
 {
     Spy spy = {studio_team_context_provider(snapshot), 0};
-    StudioReadonlyProvider provider = {&spy, spy_context, spy_player};
+    StudioReadonlyProvider provider = {&spy, spy_context, spy_player, NULL};
     StudioReadonlyEngine engine;
     StudioReadonlyReply reply;
     int fd[2];
@@ -162,9 +162,9 @@ static StudioReadonlyReply ask_roster(const StudioTeamSnapshot *snapshot,
                                       unsigned *player_calls)
 {
     StudioReadonlyRequest request = {
-        STUDIO_READONLY_ROSTER,
-        {UINT64_C(0x8000000100000002), organization_id, team_id, 20280229},
-        STUDIO_READONLY_MAX_ROWS
+        .command = STUDIO_READONLY_ROSTER,
+        .identity = {UINT64_C(0x8000000100000002), organization_id, team_id, 20280229},
+        .limit = STUDIO_READONLY_MAX_ROWS
     };
     if (snapshot != NULL && snapshot->date == 19940812)
         request.identity.date = snapshot->date;
