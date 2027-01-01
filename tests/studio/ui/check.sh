@@ -51,6 +51,6 @@ fi
 OOTP_TEST_SHOWN=$(python3 -I -c '
 import runpy
 fields = runpy.run_path("tests/studio/live/fields.py")
-print(*[fields[name](raw) for name in ("shown_general", "shown_ability") for raw in range(651)], sep=",")')
+print(*[fields["shown_general"](raw) for raw in range(651)], sep=",")')
 export OOTP_TEST_SHOWN
 "$tmp/ui" "$@"

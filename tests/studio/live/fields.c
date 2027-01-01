@@ -3,7 +3,9 @@
  * file, so fields.py can compare them with the tables the game exports. It reads
  * through the kernel, calls no game function and writes nothing in the game.
  * Create the file OOTP_TEST_LOAD.dump to ask for a copy; OOTP_TEST_LOAD.fields is
- * the result: for each player the ID and then RECORD bytes.
+ * the result: for each player the ID and then RECORD bytes. OOTP_TEST_LOAD.averages holds,
+ * from the same moment, whether ratings are shown relative to a league, the number of that
+ * league and LEAGUE_AVERAGE_RATINGS of every league in hexadecimal (scale.py reads it).
  */
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
@@ -21,7 +23,16 @@ enum {
     PLAYER_COUNT = 0x34,
     PLAYER_RETIRED = 0x40,
     PLAYER_ID = 0xb4,
-    RECORD = 0x1500
+    RECORD = 0x1500,
+    WORLD = 0x2e8,
+    WORLD_LEAGUES = 0x260,
+    WORLD_LEAGUE_COUNT = 0x26c,
+    WORLD_RELATIVE = 0x421,        /* asked by PLAYER::calculate_view_ratings */
+    WORLD_RELATIVE_LEAGUE = 0x424,
+    LEAGUE_DELETED = 0x39,
+    LEAGUE_ID = 0x4e80,
+    LEAGUE_AVERAGES = 0x2328,      /* filled by LEAGUE::calc_averages */
+    AVERAGES = 0x1d8
 };
 
 static int copy(uint64_t address, void *out, size_t size)
@@ -34,7 +45,38 @@ static int copy(uint64_t address, void *out, size_t size)
            copied == size;
 }
 
-static void dump(const char *path)
+static void dump_averages(const char *path, uint64_t database)
+{
+    uint64_t world = 0, leagues = 0;
+    int32_t count = 0, base = 0;
+    uint8_t relative = 0;
+    if (!copy(database + WORLD, &world, 8) || !copy(world + WORLD_LEAGUES, &leagues, 8) ||
+        !copy(world + WORLD_LEAGUE_COUNT, &count, 4) ||
+        !copy(world + WORLD_RELATIVE, &relative, 1) ||
+        !copy(world + WORLD_RELATIVE_LEAGUE, &base, 4))
+        return;
+    FILE *file = fopen(path, "w");
+    if (file == NULL)
+        return;
+    fprintf(file, "relative %d league %d\n", relative, base);
+    for (int32_t i = 0; i < count; i++) {
+        uint64_t league = 0;
+        uint8_t deleted, averages[AVERAGES];
+        int32_t id;
+        if (!copy(leagues + 8 * (uint64_t)i, &league, 8) ||
+            !copy(league + LEAGUE_DELETED, &deleted, 1) || deleted != 0 ||
+            !copy(league + LEAGUE_ID, &id, 4) ||
+            !copy(league + LEAGUE_AVERAGES, averages, sizeof averages))
+            continue;
+        fprintf(file, "%d ", id);
+        for (size_t at = 0; at < sizeof averages; at++)
+            fprintf(file, "%02x", averages[at]);
+        fputc('\n', file);
+    }
+    fclose(file);
+}
+
+static void dump(const char *path, const char *averages)
 {
     static uint8_t first[RECORD], second[RECORD];
     const uint64_t base =
@@ -48,6 +90,7 @@ static void dump(const char *path)
         return;
     if (copy(base, &database, 8) && copy(database + PLAYERS, &table, 8))
         copy(database + PLAYER_COUNT, &count, 4);
+    dump_averages(averages, database);
     for (int32_t i = 0; i < count; i++) {
         uint64_t player = 0;
         int32_t id;
@@ -71,13 +114,14 @@ static void dump(const char *path)
 
 static void *watch(void *user)
 {
-    char ask[700], out[700];
+    char ask[700], out[700], averages[700];
     snprintf(ask, sizeof ask, "%s.dump", (const char *)user);
     snprintf(out, sizeof out, "%s.fields", (const char *)user);
+    snprintf(averages, sizeof averages, "%s.averages", (const char *)user);
     for (;; usleep(100000))
         if (access(ask, F_OK) == 0) {
             unlink(ask);
-            dump(out);
+            dump(out, averages);
         }
     return NULL;
 }
