@@ -62,7 +62,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s /absolute/path/to/socket [fields]\n", argv[0]);
         return 2;
     }
-    printf("protocol %d\n", STUDIO_READONLY_VERSION);
+    if (with_fields)
+        printf("protocol %d\n", STUDIO_READONLY_VERSION);
     if (!studio_client_ask(argv[1], &request, &reply)) {
         puts("no connection");
         return 2;
