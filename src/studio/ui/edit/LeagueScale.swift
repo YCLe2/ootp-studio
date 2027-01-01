@@ -25,12 +25,13 @@ struct LeagueScale: Equatable {
         return field.group == (place < 5 ? "타격" : "투구") ? name : nil
     }
 
-    /// Before the scale of the screens. Nil without what the ability needs.
+    /// Before the scale of the screens. Nil without what the ability needs, or if the sum leads
+    /// to no ability.
     func value(_ raw: Int, of ability: String, groundBalls: Int?) -> Int? {
         guard let league = averages[ability] else { return nil }
-        let value = Self.scaled(raw, league.average, league.spread)
+        guard let value = Self.scaled(raw, league.average, league.spread) else { return nil }
         guard ability == "피홈런 억제" else { return value }
-        return groundBalls.map { Self.grounded(value, $0) }
+        return groundBalls.flatMap { Self.grounded(value, $0) }
     }
 
     func shown(_ raw: Int, of ability: String, groundBalls: Int?) -> Int? {
@@ -45,6 +46,21 @@ struct LeagueScale: Equatable {
 
     private static func single(_ value: Double) -> Double { Double(Float(value)) }
 
+    /// Of the game's 16 bits for an ability.
+    private static let largest = 32767.0
+
+    /// Towards zero. `Int` would stop the app on what is no number or too large.
+    private static func whole(_ value: Double) -> Int? {
+        value.isFinite && abs(value) <= largest ? Int(value) : nil
+    }
+
+    /// Nil if it is no quotient: `max` and `min` would pass over that.
+    private static func over(_ value: Double, _ by: Double) -> Double? {
+        guard by.isFinite, by > 0 else { return nil }
+        let result = value / by
+        return result.isFinite ? result : nil
+    }
+
     private static func effect(_ raw: Int, _ steps: [Double]) -> Double {
         guard raw >= 2 else { return steps[0] }
         let at = (0..<4).first { Double(raw) < stored[$0 + 1] } ?? 4
@@ -52,37 +68,40 @@ struct LeagueScale: Equatable {
         return (1 - part) * steps[at] + part * steps[at + 1]
     }
 
-    private static func ability(worth: Double) -> Double {
+    private static func ability(worth: Double) -> Double? {
         guard worth > effects[0] else { return 1 }
         let at = (0..<4).first { worth < effects[$0 + 1] } ?? 4
         guard worth > effects[at] else { return stored[at] }
         let part = single((worth - effects[at]) / (effects[at + 1] - effects[at]))
-        return ((1 - part) * stored[at] + single(part * stored[at + 1]) + 0.5).rounded(.towardZero)
+        return whole((1 - part) * stored[at] + single(part * stored[at + 1]) + 0.5).map(Double.init)
     }
 
-    static func scaled(_ raw: Int, _ average: Int, _ spread: Double) -> Int {
+    static func scaled(_ raw: Int, _ average: Int, _ spread: Double) -> Int? {
         guard raw != 0 else { return 0 }
         let own = effect(raw, effects), usual = effect(average, effects)
-        var worth = own / usual * 775
-        let lift = (775 / usual + 1) * 0.5, root = lift.squareRoot()
+        guard let times = over(own, usual), let inverse = over(775, usual),
+              spread.isFinite, let away = over(Double(raw - average), max(Double(average / 10), spread)) else { return nil }
+        var worth = times * 775
+        let lift = (inverse + 1) * 0.5, root = lift.squareRoot()
         let spread = max(Double(average / 10), spread)
         var width = raw > average ? spread / root : spread * root
         if width > 50 { width = (width + 50) * 0.5 }
         if usual < own, lift > 1 { worth /= root }
-        var value = max(1, (ability(worth: worth) + width * (Double(raw - average) / spread) + 400) * 0.5)
+        guard let level = ability(worth: worth) else { return nil }
+        var value = max(1, (level + width * away + 400) * 0.5)
         if value > 500, value > Double(raw) { value = (value + Double(max(500, raw))) * 0.5 }
-        return Int(value)
+        return whole(value)
     }
 
     /// Home runs allowed once more, by how many balls stay on the ground.
-    static func grounded(_ value: Int, _ groundBalls: Int) -> Int {
+    static func grounded(_ value: Int, _ groundBalls: Int) -> Int? {
         var allowed = effect(value, homers)
         if groundBalls != 0 { allowed = max(0, allowed / min(max(Double(groundBalls) / 54, 0.5), 1.5)) }
         guard allowed <= homers[0] else { return 1 }
         let at = (0..<4).first { allowed > homers[$0 + 1] } ?? 4
         guard allowed < homers[at] else { return Int(stored[at]) }
         let part = single((allowed - homers[at + 1]) / (homers[at] - homers[at + 1]))
-        return max(1, Int((1 - part) * stored[at + 1] + single(part * stored[at]) + 0.5))
+        return whole((1 - part) * stored[at + 1] + single(part * stored[at]) + 0.5).map { max(1, $0) }
     }
 
     /// 600 bent into 250, and then as for every other value.
@@ -144,10 +163,9 @@ struct LeagueReading: Equatable {
         switch current(now) {
         case .failure(let missing): return .missing(missing)
         case .success(let league):
-            guard let raw = values[field],
-                  let shown = league.shown(raw, of: ability, groundBalls: values[LeagueScale.groundBalls])
-            else { return .missing(.incomplete) }
-            return .shown(shown)
+            let balls = values[LeagueScale.groundBalls]
+            guard let raw = values[field], ability != "피홈런 억제" || balls != nil else { return .missing(.incomplete) }
+            return league.shown(raw, of: ability, groundBalls: balls).map { .shown($0) } ?? .missing(.unavailable)
         }
     }
 }

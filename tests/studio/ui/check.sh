@@ -58,12 +58,22 @@ fi
 python3 -I - > "$tmp/league" <<'P'
 import runpy
 model = runpy.run_path("tests/studio/live/scale.py")
-scaled, grounded, shown = (model[name] for name in ("scaled", "grounded", "shown_ability"))
-for average, spread in ((410, 37.42582407499276), (390, 50.0), (400, 49.5), (353, 23.4), (161, 35.0), (1, 0.5), (600, 600.0), (499, 71.3)):
-    for raw in range(0, 651):
-        value = scaled(raw, average, spread)
+scaled, grounded, shown, unusable = (model[name] for name in ("scaled", "grounded", "shown_ability", "Unusable"))
+def tried(make, *given):
+    try:
+        return make(*given)
+    except unusable:
+        return "x"
+for average, spread in ((410, 37.42582407499276), (390, 50.0), (400, 49.5), (353, 23.4), (161, 35.0), (1, 0.5), (600, 600.0), (499, 71.3),
+                        (1, 5e-324), (5, 1e-310), (9, 1e-300), (5, 0.0), (5, -1.0), (400, 5e-324), (0x7fff, 1.0),
+                        (400, float("inf")), (400, float("nan")), (9, float("-inf"))):
+    for raw in (*range(0, 651), -0x8000, -1, 0x7fff):
+        value = tried(scaled, raw, average, spread)
+        if value == "x":
+            print(average, repr(spread), raw, "x", sep="|")
+            continue
         balls = (0, 1, 26, 27, 54, 55, 80, 81, 99)[raw % 9]
-        ground = grounded(value, balls)
+        ground = tried(grounded, value, balls)
         print(average, repr(spread), raw, value, shown(value), balls, ground, shown(ground), sep="|")
 P
 export OOTP_TEST_LEAGUE=$tmp/league
