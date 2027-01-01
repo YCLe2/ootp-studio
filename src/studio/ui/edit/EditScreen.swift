@@ -178,7 +178,7 @@ struct EditDetail: View {
 /// window the names stay next to their values.
 enum Column {
     static let name: CGFloat = 136, widestName: CGFloat = 220, kind: CGFloat = 32,
-               now: CGFloat = 74, new: CGFloat = 76, difference: CGFloat = 40
+               now: CGFloat = 74, new: CGFloat = 76, difference: CGFloat = 62
 }
 
 struct FieldTable: View {
@@ -207,6 +207,9 @@ struct FieldTable: View {
                 ScrollView {
                     // Not lazy, so that the tab key reaches the fields out of sight.
                     VStack(spacing: 0) {
+                        if model.tab == .batting, model.visibility != .hidden {
+                            SplitSection(model: model, subject: subject)
+                        }
                         ForEach(Array(fields.enumerated()), id: \.element.id) { place, field in
                             if place == 0 || fields[place - 1].id.group != field.id.group {
                                 GroupHeader(name: field.id.group, block: model.commonBlock(field.id.group))

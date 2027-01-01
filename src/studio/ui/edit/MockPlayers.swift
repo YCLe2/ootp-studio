@@ -29,6 +29,22 @@ enum MockPlayers {
         ("문가람", "구원 투수", "푸른 들판", 19980719, "우/우", 79, 47)
     ]
 
+    /// Made to belong together, and put into the table's values too. One player's do not, as
+    /// happens where the rule does not hold.
+    private static func madeSplits(_ place: Int, _ values: inout [FieldID: Int]) -> [String: SplitAbility] {
+        var found: [String: SplitAbility] = [:]
+        for (number, name) in SplitAbility.names.enumerated() {
+            let ids = ["", " (좌투수 상대)", " (우투수 상대)"].map { FieldID(group: "타격", name: name + $0) }
+            let ratio = Double(70 + (place * 37 + number * 23) % 80) / 100
+            guard let overall = values[ids[0]],
+                  var ability = try? SplitAbility(overall: overall, ratio: ratio) else { continue }
+            if people[place].0 == "서한결" { ability.overall += 5 }
+            (values[ids[0]], values[ids[1]], values[ids[2]]) = (ability.overall, ability.left, ability.right)
+            found[name] = ability
+        }
+        return found
+    }
+
     static func players(_ fields: [EditField]) -> [EditSubject] {
         people.enumerated().map { place, person in
             let (name, position, club, birth, hands, speed, ethic) = person
@@ -41,8 +57,9 @@ enum MockPlayers {
             }
             values[.speed] = speed
             values[.workEthic] = ethic
+            let splits = position.hasSuffix("투수") ? [:] : madeSplits(place, &values)
             return EditSubject(id: 9001 + place, name: name, position: position, club: club,
-                               birthDate: birth, hands: hands, values: values)
+                               birthDate: birth, hands: hands, values: values, splits: splits)
         }
     }
 }

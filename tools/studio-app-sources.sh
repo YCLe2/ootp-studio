@@ -4,4 +4,4 @@ studio_c=(src/studio/shared/connection/{readonly,client}.c
     src/studio/assistant/players/compare.c src/evaluation/grades.c src/studio/ui/bridge.c)
 studio_swift=(src/studio/ui/{StudioWindow,TeamReader,GameModel}.swift
     src/studio/ui/compare/{GameReader,CompareModel,Messages,CompareTable,CompareScreen,CompareResult}.swift
-    src/studio/ui/edit/{FieldCatalog,EditModel,MockPlayers,EditScreen,FieldReader,FieldModel,FieldScreen}.swift)
+    src/studio/ui/edit/{FieldCatalog,SplitAbility,EditModel,MockPlayers,EditScreen,SplitSection,FieldReader,FieldModel,FieldScreen}.swift)

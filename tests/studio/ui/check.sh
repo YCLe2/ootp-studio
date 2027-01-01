@@ -17,6 +17,31 @@ swiftc -swift-version 5 -warnings-as-errors -target "$(uname -m)-apple-macosx14.
     "${studio_swift[@]}" tests/studio/ui/main.swift "$tmp"/*.o -o "$tmp/ui"
 wait $app
 cmp src/studio/editor/catalog/fields.csv "$tmp/OOTP Studio.app/Contents/Resources/fields.csv"
+# Both sides of an ability as the model calculates them: what is stored, changed and made of it.
+python3 -I - > "$tmp/splits" <<'P'
+import contextlib, io, runpy
+with contextlib.redirect_stdout(io.StringIO()):
+    model = runpy.run_path("tests/studio/editor/splits.py")
+made, preview, here, refused = (model[name] for name in ("made", "preview", "HERE", "Refused"))
+for step in range(20, 73, 2):
+    for total in range(20, 600, 29):
+        try:
+            now = made(total, step / 40)
+        except refused:
+            continue
+        for what, asks in (("overall", (0, 1, 2, 150, 299, 300, 301, 427, 560, 599, 600, 601, now.overall, total)),
+                           ("left", (0, 1, 149, 333, 600, 601, now.left)), ("right", (1, 151, 450, 600, now.right)),
+                           ("ratio", (0.0, 1e-300, 0.3, 0.8, 1.0, 1.333, 5.0, 1e9, now.ratio))):
+            for asked in asks:
+                try:
+                    shown = preview(now, what, asked, **here)
+                    new = shown.after
+                    result = f"{new.overall} {new.left} {new.right} {new.ratio!r} {shown.rounding}"
+                except refused as error:
+                    result = str(error)
+                print(now.overall, now.left, now.right, repr(now.ratio), what, asked, result, sep="|")
+P
+export OOTP_TEST_SPLITS=$tmp/splits
 # The Assistant has no way to a player's hidden values.
 if grep -rnE 'studio_ui_field|FieldReader|FieldModel|client_fields|READONLY_FIELDS' \
     src/studio/assistant src/studio/ui/compare; then
