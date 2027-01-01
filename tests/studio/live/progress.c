@@ -1,17 +1,20 @@
 /*
- * Test only, for the isolated clone (#17): writes down, every few milliseconds, two
+ * Test only, for the isolated clone (#17): writes down, every few milliseconds, the
  * values that might tell whether the game is changing its data, next to what the
  * game was really doing. It reads through the kernel, calls no game function,
  * installs no hook, stops no thread and writes nothing in the game. Not for a product.
  *
  * Candidates: main_loop_tick, one more on each turn of the game's main loop, and the
- * number of unfinished tasks of its thread pool.
+ * number of unfinished tasks of its thread pool; and the values of the state table in
+ * plan/02-pipeline/safe-point.txt: real-time play and its speed, games being played, the
+ * page in front, open message windows and the marks in the folder of the save.
  * Truth: the game's date, its load state and whether sampled players changed. A change
  * is seen when a player is next looked at, so up to ten samples after it was made.
  *
  * OOTP_TEST_LOAD.ask takes one command at a time and is removed when read:
- * "mark TEXT" notes the time of a step, "every MILLISECONDS" changes the interval.
- * Results: OOTP_TEST_LOAD.samples (struct Sample) and OOTP_TEST_LOAD.marks (text).
+ * "mark TEXT" notes the time of a step, "every MILLISECONDS" changes the interval,
+ * "save FOLDER" names the folder of the save, of which only two marks are looked for.
+ * progress.py judges the results: OOTP_TEST_LOAD.samples (struct Sample) and OOTP_TEST_LOAD.marks (text).
  */
 #include <fcntl.h>
 #include <mach-o/dyld.h>
@@ -31,12 +34,19 @@
 #define LOAD_RESULT UINT64_C(0x1027fa06c)
 #define THREAD_POOL UINT64_C(0x102a9f140)
 #define DATABASE UINT64_C(0x102b3cb20)
+#define PAGE_MANAGER UINT64_C(0x102b2c338)  /* APP_FRAMEWORK::page_manager */
+#define MODAL_WINDOWS UINT64_C(0x102b42ca0) /* WM_SCREEN_OBJECT::modal_screen_objects */
 
 enum {
     WATCHED = 240, /* players of the major league rosters */
     PER_SAMPLE = 24, /* each of them is looked at on every tenth sample */
     RECORD = 0x1500,
-    LINE = 0x80
+    LINE = 0x80,
+    AREAS = 8,
+    AREA_SIZE = 0x558, /* WM_AREA */
+    AREA_PAGES = 20,
+    SAVE_STARTED = 1,
+    SAVE_COMPLETED = 2
 };
 
 typedef struct {
@@ -50,7 +60,15 @@ typedef struct {
     int32_t place;     /* where the first of them changed; 0x10000 up: a season line */
     float cost;        /* milliseconds this sample took */
     uint64_t database;
+    int32_t live;      /* this and the others below: -1 if it could not be read */
+    int32_t speed;     /* INT32_MIN if it could not be read: below zero is a value */
+    int32_t games;
+    int32_t windows;
+    int32_t marks;     /* SAVE_STARTED | SAVE_COMPLETED */
+    int32_t areas;     /* how many areas the screen has, each with a page of its own in front */
+    int32_t pages[AREAS];
 } Sample;
+_Static_assert(sizeof(Sample) == 104, "progress.py reads this layout");
 
 typedef struct {
     uint64_t player;
@@ -68,6 +86,7 @@ static uint64_t slide;
 static Watched watched[WATCHED];
 static int watched_count;
 static FILE *marks;
+static char save[1024];
 
 static bool copy(uint64_t address, void *out, size_t size)
 {
@@ -146,9 +165,52 @@ static void look(Sample *sample, int turn)
     }
 }
 
+static bool exists(const char *name)
+{
+    char path[1100];
+    snprintf(path, sizeof path, "%s/%s", save, name);
+    return access(path, F_OK) == 0;
+}
+
+/* An area keeps the pages it has shown, 0x40 bytes each, and the place of the one in front. */
+static void read_page(uint64_t area, int32_t *page)
+{
+    int32_t at;
+    if (copy(area + 0x548, &at, 4) && at >= 0 && at < AREA_PAGES)
+        (void)copy(area + 0x40 * (uint64_t)at + 0x40, page, 4);
+}
+
+/* The values of the state table. world is zero if no save is open. */
+static void read_state(Sample *sample, uint64_t world)
+{
+    uint64_t screens = 0;
+    int16_t areas = 0;
+    uint8_t live;
+    sample->live = sample->games = sample->windows = sample->marks = sample->areas = -1;
+    for (int i = 0; i < AREAS; i++)
+        sample->pages[i] = -1;
+    sample->speed = INT32_MIN;
+    if (world != 0) {
+        if (copy(world + 0x970, &live, 1))
+            sample->live = live;
+        (void)copy(world + 0x974, &sample->speed, 4);
+        (void)copy(world + 0x924, &sample->games, 4);
+    }
+    if (copy(slide + PAGE_MANAGER + 0x1610, &screens, 8) &&
+        copy(slide + PAGE_MANAGER + 0x1618, &areas, 2)) {
+        for (int i = 0; i < areas && i < AREAS; i++)
+            read_page(screens + AREA_SIZE * (uint64_t)i, &sample->pages[i]);
+        sample->areas = areas;
+    }
+    (void)copy(slide + MODAL_WINDOWS + 8, &sample->windows, 4);
+    if (save[0] != '\0')
+        sample->marks = (exists("flag_save_started.dat") ? SAVE_STARTED : 0) |
+                        (exists("flag_save_completed.dat") ? SAVE_COMPLETED : 0);
+}
+
 static int ask(const char *path, int every)
 {
-    char text[200] = "";
+    char text[1100] = "";
     FILE *file = fopen(path, "r");
     if (file == NULL)
         return every;
@@ -157,6 +219,8 @@ static int ask(const char *path, int every)
     fclose(file);
     unlink(path);
     fprintf(marks, "%.4f %s\n", seconds(), text);
+    if (strncmp(text, "save ", 5) == 0)
+        strlcpy(save, text + 5, sizeof save);
     const int asked = strncmp(text, "every ", 6) == 0 ? atoi(text + 6) : 0;
     return asked > 0 ? asked : every;
 }
@@ -187,6 +251,7 @@ static void *watch(void *user)
         (void)copy(slide + DATABASE, &sample.database, 8);
         if (sample.load >= 2 && copy(sample.database + 0x2e8, &world, 8))
             (void)copy(world + 0x228, &sample.date, 4);
+        read_state(&sample, world);
         if (sample.load < 2 || world == 0) {
             database = 0;
             watched_count = 0;

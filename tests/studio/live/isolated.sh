@@ -7,6 +7,8 @@
 #   isolated.sh finish <work> [save.lg ...]
 #                              after the game has ended: how it ended, whether the game's files changed
 #                              and whether each save is as it was. Name the saves the test saved on purpose.
+#                              The game saves without asking when it quits or goes to its start screen, and
+#                              a run of days writes auto-save even if it stops before the first day is over.
 #                              No new start before. What fails here once is never started again.
 # Stop it with "kill <PID>" when no save is being written, or with the game's own Quit. That
 # empties its temp folder, which in an old clone was the game's folder; in this one it is the
