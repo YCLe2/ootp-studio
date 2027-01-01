@@ -1,21 +1,25 @@
 """Checks how 27.6.90 turns stored abilities into shown ones when they are shown relative
 to a league. Isolated game only; nothing in the product uses this.
 
-usage: python3 -I scale.py BEFORE AFTER EXPORT_FOLDER --league NUMBER [--left-out COUNT]
+usage: python3 -I scale.py BEFORE AFTER EXPORT_FOLDER --league NUMBER [--left-out COUNT] [--also FILE]
        python3 -I scale.py --test       made-up numbers only
 BEFORE and AFTER each name a pair made by fields.c, NAME.copy and NAME.averages, from right
 before and right after the game exported EXPORT_FOLDER (import_export/csv) on the 20 to 80
 scale. NUMBER is the league that the game's own settings page names, looked up by hand.
-COUNT is how many players of the copy are known to be missing from the export.
+Who may be missing from the export follows from the copy: the game leaves out whoever it has
+marked (see LEFT_OUT), in every table alike. COUNT says how many that should be, 0 if not
+given, so that a surprise is noticed. FILE names others that one table lacks, each with its
+reason: lines of table,player,reason. It holds players of a save, so it stays out of here.
 Nothing is fitted: the averages and spreads are the ones the game itself held at that
 moment. They differ between saves and days, so there is no constant factor to keep.
-Prints counts and the averages only, never a player's values.
+Prints counts and the averages only, never a player's values. The last table says how much of
+the formula these players went through; agreement says nothing about a part with nobody in it.
 
 Exit status
-  0  every player was compared in every field, and all agree
+  0  all agree, and exactly the players who should be missing were left out
   1  something differs although the copies and the export are of one moment: the formula is wrong
   2  nothing can be said: data missing, damaged, repeated, of another league, or nobody compared
-  3  all that was compared agrees, but other players than COUNT were left out
+  3  all that was compared agrees, but others were left out, or not all who should be
   4  the copies and the export are not of one moment
 
 Read in the code: PLAYER::calculate_view_ratings, its scale_rating, and for home runs
@@ -26,6 +30,7 @@ import argparse
 import collections
 import contextlib
 import csv
+import functools
 import io
 import math
 import pathlib
@@ -47,6 +52,8 @@ STORED = (1, 150, 300, 400, 500, 600)
 EFFECT = (1.0, 75.0, 375.0, 775.0, 1375.0, 2225.0)
 HOMERS = (60.0, 35.0, 20.0, 12.5, 6.0, 2.0)  # the more able, the fewer
 GROUND_BALL = 0xc00  # in the player's record
+LEFT_OUT = (0x40, 0xb8, 0xdee)  # DB_DUMP_ENGINE::dump_players skips a player if one is set
+LARGEST = 0x7fff  # of the game's 16 bits for an ability
 SIDES = {"타격": ("", " (우투수 상대)", " (좌투수 상대)"), "투구": ("", " (우타자 상대)", " (좌타자 상대)")}
 WANTED = {(group, name + side) for group, names in (
     ("타격", ("갭", "파워", "선구안", "삼진 회피", "BABIP")), ("투구", ("제구", "피홈런 억제", "피BABIP")))
@@ -59,6 +66,21 @@ OK, DIFFERENT, NOTHING, PARTLY, MOMENT = range(5)
 
 class Unusable(Exception):
     """The data cannot answer the question."""
+
+
+def whole(value):
+    """Towards zero, like the game, but never of something that is no ability."""
+    if not (math.isfinite(value) and abs(value) <= LARGEST):
+        raise Unusable("계산 결과가 정상 범위를 벗어났다. 원값이나 평균표가 정상이 아니다")
+    return int(value)
+
+
+def over(value, by):
+    """A quotient, or nothing if it cannot be one."""
+    result = value / by if math.isfinite(by) and by > 0 else math.nan
+    if not math.isfinite(result):  # max() and min() would pass over it
+        raise Unusable("0이나 정상이 아닌 수로 나누게 된다. 원값이나 평균표가 정상이 아니다")
+    return result
 
 
 def effect(stored, steps=EFFECT):
@@ -80,7 +102,7 @@ def ability(worth):
             if worth <= EFFECT[at]:
                 return STORED[at]
             part = single((worth - EFFECT[at]) / (EFFECT[at + 1] - EFFECT[at]))
-            return int((1 - part) * STORED[at] + single(part * STORED[at + 1]) + 0.5)
+            return whole((1 - part) * STORED[at] + single(part * STORED[at + 1]) + 0.5)
 
 
 def ability_of_homers(homers):
@@ -92,9 +114,10 @@ def ability_of_homers(homers):
             if homers >= HOMERS[at]:
                 return STORED[at]
             part = single((homers - HOMERS[at + 1]) / (HOMERS[at] - HOMERS[at + 1]))
-            return int((1 - part) * STORED[at + 1] + single(part * STORED[at]) + 0.5)
+            return whole((1 - part) * STORED[at + 1] + single(part * STORED[at]) + 0.5)
 
 
+@functools.lru_cache(maxsize=1 << 18)  # the players share few values
 def scaled(stored, average, spread):
     """scale_rating: the middle of two views of how far the ability is from the average."""
     if stored == 0:
@@ -102,19 +125,21 @@ def scaled(stored, average, spread):
     if average == 0:
         return stored
     own, usual = effect(stored), effect(average)
-    worth = own / usual * 775.0
-    lift = (775.0 / usual + 1) * 0.5
+    worth = over(own, usual) * 775.0
+    lift = (over(775.0, usual) + 1) * 0.5
     root = math.sqrt(lift)
+    if not math.isfinite(spread):
+        raise Unusable("흩어짐이 정상이 아니다")
     spread = max(float(average // 10), spread)
     width = spread / root if stored > average else spread * root
     if width > 50:
         width = (width + 50) * 0.5
     if usual < own and lift > 1:
         worth /= root
-    value = max(1.0, (ability(worth) + width * ((stored - average) / spread) + 400.0) * 0.5)
+    value = max(1.0, (ability(worth) + width * over(stored - average, spread) + 400.0) * 0.5)
     if value > 500 and value > stored:
         value = (value + max(500, stored)) * 0.5
-    return int(value)
+    return whole(value)
 
 
 def grounded(value, ground_balls):
@@ -208,8 +233,8 @@ def read_export(path, players, columns):
 
 
 def compare(row, name, players, lines, averages):
-    """What became of every player in one field."""
-    offset, found = int(row["위치"], 16), collections.Counter()
+    """What became of every player in one field, and who was compared."""
+    offset, found, compared = int(row["위치"], 16), collections.Counter(), set()
     start = max(place for place in SCREEN if place <= offset)
     for player, line in lines.items():
         out = FIELDS["number"](line[row["내보내기 열"]])
@@ -222,10 +247,52 @@ def compare(row, name, players, lines, averages):
         stored = struct.unpack_from("<h", players[player], offset)[0]
         made = internal(name, stored, players[player][GROUND_BALL], *averages[name])
         found["대조"] += 1
+        compared.add(player)
         found["척도만"] += shown_ability(stored) != out
         found["다름"] += shown_ability(made) != out
         found["화면용"] += struct.unpack_from("<h", players[player], SCREEN[start] + offset - start)[0] == made
+    return found, compared
+
+
+def ranges(offset, name, players, averages):
+    """How many players went through each part of the formula, and how many would be shown
+    otherwise if the average were one higher."""
+    average, spread = averages[name]
+    low = effect(average) < 775.0
+    found = collections.Counter()
+    for record in players.values():
+        stored, ground = struct.unpack_from("<h", record, offset)[0], record[GROUND_BALL]
+        found["0"] += stored == 0
+        found["평균까지"] += 0 < stored <= average
+        found["500까지"] += average < stored <= 500
+        found["500 초과"] += stored > 500
+        found["낮은 평균"] += low and stored > average
+        found["평균 +1"] += shown(name, stored, ground, average + 1, spread) != shown(name, stored, ground, average, spread)
     return found
+
+
+def left_out(table, looks, also):
+    """The players who should be missing from a table: marked in both copies, or named."""
+    marked = [{player for player, record in players.items() if any(record[at] for at in LEFT_OUT)}
+              for players, _ in looks]
+    return marked[0] & marked[1] | also.get(table, set())
+
+
+def read_also(path, tables, players):
+    """Players named for one table, each with a reason."""
+    also = {}
+    try:
+        lines = pathlib.Path(path).read_text(encoding="utf-8").splitlines() if path else []
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unusable(f"제외 목록을 읽을 수 없다: {error.__class__.__name__}") from None
+    for line in lines:
+        cells = [cell.strip() for cell in line.split(",", 2)]
+        if len(cells) != 3 or cells[0] not in tables or not re.fullmatch("[0-9]+", cells[1]) or not cells[2]:
+            raise Unusable("제외 목록의 줄은 표,선수 번호,이유여야 한다")
+        if int(cells[1]) not in players or int(cells[1]) in also.setdefault(cells[0], set()):
+            raise Unusable("제외 목록의 선수가 기록에 없거나 두 번 있다")
+        also[cells[0]].add(int(cells[1]))
+    return also
 
 
 def moments(rows, catalog, before, after, tables):
@@ -240,6 +307,9 @@ def moments(rows, catalog, before, after, tables):
     changed = sum(any(players[player][at:at + 2] != others[player][at:at + 2] for at in places) or
                   players[player][GROUND_BALL] != others[player][GROUND_BALL]
                   for player in set(players) & set(others))
+    if any(any(record[at] for at in LEFT_OUT) != any(others[player][at] for at in LEFT_OUT)
+           for player, record in players.items() if player in others):
+        yield "내보내기 앞뒤의 제외 표시가 다르다"
     if changed:
         yield f"내보내기 앞뒤의 원값이 다르다: {changed}명"
     known = [row for row in catalog if row["대조 방법"] == "일반식" and row["내보내기 표"] in tables]
@@ -255,7 +325,7 @@ def moments(rows, catalog, before, after, tables):
         yield f"평균과 상관없는 필드도 CSV와 다르다: {len(wrong)}명"
 
 
-def study(catalog, before, after, folder, league, left_out):
+def study(catalog, before, after, folder, league, count=0, also=None):
     """Prints the comparison and returns the exit status. before and after: paths without endings."""
     rows = relative_fields(catalog)
     looks = []
@@ -279,6 +349,13 @@ def study(catalog, before, after, folder, league, left_out):
               *(f"{reason} {count}명" for reason, count in why.items()), sep=" · ")
         if not lines:
             raise Unusable(f"{table}에 대조할 선수가 한 명도 없다 (전체 누락)")
+    also = read_also(also, tables, players)
+    wanted = {table: left_out(table, looks, also) for table in tables}
+    for table, missing in wanted.items():
+        print(f"{table}: 빠져야 할 선수 {len(missing)}명 (이유를 적은 {len(also.get(table, ()))}명 포함)")
+    marked = left_out("", looks, {})
+    if len(marked) != count:
+        raise Unusable(f"게임이 빼는 선수가 미리 적은 {count}명이 아니라 {len(marked)}명이다")
     for name, (average, spread) in averages.items():
         print(f"{name}: 리그 {league} 평균 {average}, 흩어짐 {spread:.1f}")
 
@@ -286,17 +363,22 @@ def study(catalog, before, after, folder, league, left_out):
     different = invalid = 0
     short = {}
     for row in rows:
-        found = compare(row, row["필드"].split(" (")[0], players, tables[row["내보내기 표"]][0], averages)
-        out = len(players) - found["대조"]
-        print(row["필드"], found["대조"], out, found["빈 값"], found["잘못된 값"], found["척도만"], found["다름"],
+        found, compared = compare(row, row["필드"].split(" (")[0], players, tables[row["내보내기 표"]][0], averages)
+        out = set(players) - compared
+        print(row["필드"], found["대조"], len(out), found["빈 값"], found["잘못된 값"], found["척도만"], found["다름"],
               found["화면용"], sep=" | ")
         if not found["대조"]:
             raise Unusable(f"{row['필드']}: 대조한 선수가 한 명도 없다 (전체 누락)")
         different += found["다름"]
         invalid += found["잘못된 값"]
-        if out != left_out:
-            short[row["필드"]] = out
+        if out != wanted[row["내보내기 표"]]:
+            short[row["필드"]] = len(out - wanted[row["내보내기 표"]]), len(wanted[row["내보내기 표"]] - out)
     print(f"대조한 필드 {len(rows)}개")
+    print("식의 구간 | 0 | 평균까지 | 500까지 | 500 초과 | 400보다 낮은 평균의 위쪽 | 평균이 1 높으면 표시값이 달라짐")
+    for row in rows:
+        there = {player: players[player] for player in tables[row["내보내기 표"]][0]}
+        found = ranges(int(row["위치"], 16), row["필드"].split(" (")[0], there, averages)
+        print(row["필드"], *(found[part] for part in ("0", "평균까지", "500까지", "500 초과", "낮은 평균", "평균 +1")), sep=" | ")
     if invalid:
         raise Unusable(f"나올 수 없는 값이 있다: {invalid}개")
     signs = list(moments(rows, catalog, *looks, tables))
@@ -307,9 +389,11 @@ def study(catalog, before, after, folder, league, left_out):
         print(f"판정: 식이 맞지 않음. 같은 시점인데 {different}개가 다르다")
         return DIFFERENT
     if short:
-        print(f"판정: 일부 누락. 대조한 것은 모두 맞지만 미리 적은 {left_out}명과 다르게 빠진 필드가 {len(short)}개다")
+        print(f"판정: 일부 누락. 대조한 것은 모두 맞지만 빠질 선수와 다르게 빠진 필드가 {len(short)}개다.",
+              f"까닭 없이 빠진 선수는 필드마다 최대 {max(more for more, _ in short.values())}명,",
+              f"빠져야 하는데 있는 선수는 최대 {max(less for _, less in short.values())}명")
         return PARTLY
-    print(f"판정: 모두 맞음. 까닭을 아는 제외 {left_out}명")
+    print("판정: 모두 맞음. 빠진 선수는 빠져야 할 선수와 정확히 같다")
     return OK
 
 
@@ -341,6 +425,22 @@ def test():
     assert all(abs(ability(effect(value)) - value) <= 1 for value in range(1, 601))
     assert grounded(400, 54) == 400 and grounded(400, 80) > 400 > grounded(400, 30)
     assert grounded(0, 0) == 1  # an ability of 0 comes out as the least one, not as none
+
+    for odd in (5e-324, 1e-310, math.nan, math.inf, -math.inf):
+        for average in (1, 5, 9):
+            for value in (1, 300, 600):
+                try:
+                    assert 1 <= scaled(value, average, odd) <= LARGEST
+                except Unusable:
+                    continue
+    for wrong in (lambda: scaled(600, 5, 5e-324), lambda: scaled(400, 400, math.nan), lambda: scaled(1, 5, 0.0) and whole(math.nan),
+                  lambda: whole(math.inf), lambda: whole(40000.0), lambda: whole(-40000.0),
+                  lambda: over(1.0, 0.0), lambda: over(math.nan, 1.0)):
+        try:
+            wrong()
+        except Unusable:
+            continue
+        raise AssertionError("no refusal")
 
     test_averages()
     test_study()
@@ -417,7 +517,7 @@ def test_study():
         folder = pathlib.Path(folder)
 
         def run(after=players, changed=lambda name, text: text, table=None, late=None, left_out=0, league=7,
-                before=players, fields=catalog):
+                before=players, fields=catalog, also=None):
             for name, people, numbers in (("a", before, table or table_of()), ("b", after, late or table or table_of())):
                 (folder / f"{name}.copy").write_bytes(
                     b"".join(struct.pack("<i", player) + record for player, record in people.items()))
@@ -430,7 +530,7 @@ def test_study():
                 (folder / f"{name}.csv").write_text(changed(name, text.getvalue()))
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
-                code = judged(fields, folder / "a", folder / "b", folder, league, left_out)
+                code = judged(fields, folder / "a", folder / "b", folder, league, left_out, also)
             assert ("모두 맞음" in said.getvalue()) == (code == OK), said.getvalue()
             return code, said.getvalue()
 
@@ -440,6 +540,10 @@ def test_study():
 
         code, said = run()
         assert code == OK and "대조한 필드 24개" in said, said
+        # 599 players worth 1 to 599: 410 up to the average, 90 up to 500 and 99 above it.
+        assert said.count(" | 0 | 410 | 90 | 99 | 0 | ") == 24
+        low = {name: (390, 45.5) for name in PLACES}
+        assert ranges(int(rows[0]["위치"], 16), "갭", players, low)["낮은 평균"] == 209
         assert all(f"{row['필드']} | 599 | 0 | 0 | 0 | " in said for row in rows) and said.count(" | 0 | 599\n") == 24
         for name in names:
             # Nobody left: no success. Somebody left out: another verdict, unless it was said before.
@@ -473,8 +577,44 @@ def test_study():
                 return [*now[:300], ",".join([*cells[:-1], str(int(cells[-1]) + 5)]), *now[301:]]
             assert run(changed=part(name, older))[0] == MOMENT
         both = lambda name, text: "\n".join(text.splitlines()[:-5]) + "\n"
-        assert run(changed=both, left_out=5)[0] == OK and run(changed=both, left_out=4)[0] == PARTLY
-        assert run(left_out=5)[0] == PARTLY
+        assert run(changed=both)[0] == PARTLY and run(changed=both, left_out=5)[0] == NOTHING
+        # Marked by the game, by any of the three marks: the very same players have to be missing.
+        for mark in LEFT_OUT:
+            people = {**players}
+            for player in range(595, 600):
+                people[player] = bytearray(players[player])
+                people[player][mark] = 1
+            same = {"before": people, "after": people}
+            assert run(changed=both, left_out=5, **same)[0] == OK
+            for count in (0, 4, 6):
+                assert run(changed=both, left_out=count, **same)[0] == NOTHING
+            assert run(left_out=5, **same)[0] == PARTLY  # they are there
+            first = lambda name, text: "\n".join([text.splitlines()[0], *text.splitlines()[6:]]) + "\n"
+            assert run(changed=first, left_out=5, **same)[0] == PARTLY  # as many, but others
+            assert run(changed=part(names[0], lambda now: now[:-5]), left_out=5, **same)[0] == PARTLY
+            assert run(changed=both, after=people, left_out=0)[0] == MOMENT  # marked in between
+        # One player less in each table, but not the same one.
+        one = {**players, 599: bytearray(players[599])}
+        one[599][LEFT_OUT[-1]] = 1
+        def apart(name, text):
+            now = text.splitlines()
+            return "\n".join([now[0], *now[2:]] if name == names[0] else now[:-1]) + "\n"
+        assert run(changed=apart)[0] == PARTLY
+        assert run(changed=apart, left_out=1, before=one, after=one)[0] == PARTLY
+        # Different players in each table need to be named, with a reason.
+        known = folder / "known"
+        for text, wanted in ((f"{names[0]},1,made up\n{names[1]},599,made up", OK), (f"{names[0]},1,made up", PARTLY),
+                             (f"{names[1]},1,made up\n{names[0]},599,made up", PARTLY),
+                             (f"{names[0]},1,", NOTHING), (f"{names[0]},1", NOTHING), ("other,1,made up", NOTHING),
+                             (f"{names[0]},x,made up", NOTHING), (f"{names[0]},600,made up", NOTHING),
+                             (f"{names[0]},1,a\n{names[0]},1,b", NOTHING)):
+            known.write_text(text)
+            assert run(changed=apart, also=known)[0] == wanted, text
+        assert run(also=folder / "nowhere")[0] == NOTHING
+
+        # Averages that pass as numbers but lead nowhere: no verdict, and no crash.
+        for average, spread in ((5, 5e-324), (1, 5e-324), (9, 1e-310)):
+            assert run(table=table_of(average, spread))[0] == NOTHING, (average, spread)
 
         # Another average than the game had; another table, player or ability after the export.
         assert run(table=table_of(420))[0] == DIFFERENT
@@ -519,10 +659,11 @@ def main():
     parser.add_argument("folder")
     parser.add_argument("--league", type=int, required=True)
     parser.add_argument("--left-out", type=int, default=0)
+    parser.add_argument("--also")
     asked = parser.parse_args()
     with open(FIELDS["CATALOG"], encoding="utf-8", newline="") as file:
         catalog = list(csv.DictReader(file))
-    return judged(catalog, asked.before, asked.after, asked.folder, asked.league, asked.left_out)
+    return judged(catalog, asked.before, asked.after, asked.folder, asked.league, asked.left_out, asked.also)
 
 
 if __name__ == "__main__":
