@@ -2,12 +2,13 @@ import SwiftUI
 
 /// A screen of the app. New ones of the Assistant and the Editor are added here.
 enum Screen: String, CaseIterable, Identifiable {
-    case comparePlayers, readFields, editPlayer
+    case comparePlayers, lineup, readFields, editPlayer
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .comparePlayers: return "선수 비교"
+        case .lineup: return "선발 라인업 (모의)"
         case .readFields: return "선수 내부값 (실제)"
         case .editPlayer: return "선수 편집 (모의)"
         }
@@ -16,6 +17,7 @@ enum Screen: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .comparePlayers: return "person.2"
+        case .lineup: return "baseball.diamond.bases"
         case .readFields: return "eye"
         case .editPlayer: return "slider.horizontal.3"
         }
@@ -36,7 +38,10 @@ struct StudioWindow: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $navigation.screen) {
-                Section("Assistant") { link(.comparePlayers) }
+                Section("Assistant") {
+                    link(.comparePlayers)
+                    link(.lineup)
+                }
                 Section("Editor") {
                     link(.readFields)
                     link(.editPlayer)
@@ -46,6 +51,7 @@ struct StudioWindow: View {
         } detail: {
             VStack(spacing: 0) {
                 switch navigation.screen {
+                case .lineup: LineupScreen()
                 case .editPlayer:
                     // Not the status bar: nothing here belongs to the game it speaks of.
                     EditScreen(model: editor)
