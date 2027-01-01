@@ -857,8 +857,8 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     var shown = 0
     let watch = model.$comparison.dropFirst().sink { if $0 != nil { shown += 1 } }
     for back in [false, true] {
+        settle(model) // first: an answer under way would be held too, and never come
         game_hold_stats(true)
-        settle(model)
         model.refresh()
         let held = game_requests()
         wait { game_requests() >= held }
