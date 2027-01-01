@@ -4,6 +4,7 @@
 
 #include "studio/assistant/players/compare.h"
 #include "studio/shared/connection/client.h"
+#include "studio/shared/connection/league.h"
 #include "studio/shared/snapshot/stats_view.h"
 #include "studio/shared/snapshot/team_view.h"
 
@@ -25,6 +26,17 @@ typedef struct {
     uint32_t place;
     int32_t value;
 } StudioUIField;
+
+typedef struct {
+    int32_t average;
+    double spread;
+} StudioUIAbility;
+
+/* For the mock editor alone (league.h). */
+StudioUIAbility studio_ui_ability(const StudioLeagueScale *league, uint32_t i);
+void studio_ui_set_ability(StudioLeagueScale *league, uint32_t i, StudioUIAbility ability);
+const char *studio_ui_scale_name(const StudioLeagueScale *league);
+void studio_ui_set_scale_name(StudioLeagueScale *league, const char *name);
 
 StudioUIField studio_ui_field(const StudioReadonlyFields *fields, uint32_t i);
 StudioUIPlayer studio_ui_player(const StudioTeamView *view, uint32_t i);

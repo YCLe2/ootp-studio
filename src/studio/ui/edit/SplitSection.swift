@@ -6,6 +6,8 @@ import SwiftUI
 struct SplitSection: View {
     @ObservedObject var model: EditModel
     let subject: EditSubject
+    let planned: [FieldID: Int]
+    let isWide: Bool
 
     static let ratioMeaning = "좌우 비율은 내부 변환 척도에서 우투수 상대를 좌투수 상대로 나눈 값입니다. 1보다 크면 우투수 상대가 더 높고, 위의 두 값을 바로 나눈 것과는 다릅니다."
 
@@ -28,7 +30,8 @@ struct SplitSection: View {
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 3)
             ForEach(SplitAbility.Part.allCases) { part in
-                SplitRow(model: model, part: part, ability: subject.splits[model.splitName], state: state)
+                SplitRow(model: model, part: part, ability: subject.splits[model.splitName], state: state,
+                         shown: shown(part), isWide: isWide)
             }
             message(state).font(.caption).lineLimit(2)
                 .padding(.horizontal, 16).padding(.top, 5)
@@ -41,6 +44,13 @@ struct SplitSection: View {
                 .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 8)
             Divider()
         }
+    }
+
+    /// Not of the ratio, which the game never shows.
+    private func shown(_ part: SplitAbility.Part) -> Shown {
+        guard let id = SplitAbility.fields(model.splitName).first(where: { $0.part == part })?.id,
+              let field = model.catalog?.fields.first(where: { $0.id == id }) else { return Shown() }
+        return model.shown(field, subject, planned)
     }
 
     @ViewBuilder private func message(_ state: EditModel.SplitState) -> some View {
@@ -68,25 +78,20 @@ struct SplitRow: View {
     let part: SplitAbility.Part
     let ability: SplitAbility?
     let state: EditModel.SplitState
+    let shown: Shown
+    let isWide: Bool
 
     var body: some View {
         let isEntered = model.splitEntry?.part == part
-        HStack(spacing: 8) {
+        EditLine(isWide: isWide, kind: Text(""), now: Text(now.map(text) ?? "–"), shown: shown,
+                 difference: difference) {
             (Text(part.rawValue) + Text(part == .ratio ? "  우 ÷ 좌" : "").font(.caption).foregroundStyle(.secondary))
                 .help(part == .ratio ? SplitSection.ratioMeaning : "")
-                .lineLimit(1).frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
-            Text("").frame(width: Column.kind)
-            Text(now.map(text) ?? "–")
-                .frame(width: Column.now, alignment: .trailing)
-            input.frame(width: Column.new, alignment: .trailing)
-            Text(difference).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
-                .frame(width: Column.difference, alignment: .trailing)
-            expected(isEntered).font(.callout).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+        } input: {
+            input
+        } note: {
+            expected(isEntered)
         }
-        .monospacedDigit()
-        .padding(.horizontal, 16)
-        .frame(height: 26)
         .background(isEntered ? Color.accentColor.opacity(0.1) : .clear)
         .overlay(alignment: .bottom) { Divider().opacity(0.5) }
         .accessibilityElement(children: .contain)

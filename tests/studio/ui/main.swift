@@ -1102,6 +1102,128 @@ struct SameNumbers: RandomNumberGenerator {
     }
 }
 
+/// The formula is the one that was compared with the game.
+@MainActor func testLeagueFormula() {
+    let lines = try! String(contentsOfFile: ProcessInfo.processInfo.environment["OOTP_TEST_LEAGUE"]!, encoding: .utf8)
+        .split(separator: "\n").map { $0.split(separator: "|").map(String.init) }
+    check(lines.count == 18 * 654 && lines.contains { $0[3] == "x" } && lines.contains { $0[3] != "x" && $0[1].contains("e-3") })
+    for line in lines {
+        let number = { (i: Int) in Int(line[i])! }
+        let value = LeagueScale.scaled(number(2), number(0), Double(line[1])!)
+        guard let value else { check(line[3] == "x", "\(line)"); continue }
+        check(value == Int(line[3]) && LeagueScale.onScale(value) == number(4), "\(line) \(value)")
+        let ground = LeagueScale.grounded(value, number(5))!
+        check(ground == number(6) && LeagueScale.onScale(ground) == number(7), "\(line) \(ground)")
+    }
+}
+
+/// Only the converted value goes when the league cannot be used. The stored ones stay.
+@MainActor func testLeague() {
+    let editor = openEditor()
+    let relative = editor.catalog!.fields.filter { LeagueScale.ability(of: $0.id) != nil }
+    check(relative.count == 24 && relative.allSatisfy { $0.conversion == .unknown && $0.reading == .allowed })
+    for name in ["컨택", "번트", "파워 잠재 A"] { check(LeagueScale.ability(of: FieldID(group: "타격", name: name)) == nil) }
+    check(LeagueScale.ability(of: FieldID(group: "타격 잠재", name: "파워")) == nil)
+    check(LeagueScale.ability(of: FieldID(group: "투구", name: "파워")) == nil)
+
+    let start = editor.subjects
+    func all(_ subject: EditSubject) -> [LeagueReading.Converted] { relative.map { editor.converted($0, subject.values)! } }
+    var results: [MockLeague: [LeagueReading.Converted]] = [:]
+    for league in MockLeague.allCases {
+        editor.mockLeague = league
+        results[league] = start.flatMap(all)
+        check(editor.subjects == start && editor.jobs.isEmpty)
+    }
+    let count = relative.count * start.count
+    for (league, why) in [(MockLeague.off, LeagueReading.Missing.off), (.changing, .changing),
+                          (.missing, .unavailable), (.yesterday, .otherMoment)] {
+        check(results[league] == Array(repeating: .missing(why), count: count), league.rawValue)
+    }
+    for league in [MockLeague.first, .second] {
+        check(results[league]!.allSatisfy { if case .shown = $0 { true } else { false } }, league.rawValue)
+    }
+    check(results[.first] != results[.second]) // the same stored values
+
+    // An answer is of its own save, club and day only.
+    let now = StudioReadonlyIdentity(generation: 7, organization_id: 1, team_id: 2, date: 20310714)
+    let reading = MockLeague.first.reading(now)
+    let first = relative[0].id, values = start[0].values
+    if case .shown? = reading.converted(first, in: values, now: SaveIdentity(now)) {} else { check(false) }
+    for change: (inout StudioReadonlyIdentity) -> Void in [
+        { $0.generation = 8 }, { $0.team_id = 3 }, { $0.date = 20310715 }] {
+        var other = now
+        change(&other)
+        check(reading.converted(first, in: values, now: SaveIdentity(other)) == .missing(.otherMoment))
+    }
+    check(reading.converted(.speed, in: values, now: SaveIdentity(now)) == nil)
+    check(reading.converted(first, in: [:], now: SaveIdentity(now)) == .missing(.incomplete))
+    // Home runs allowed need the ground balls too; others do not.
+    let homers = FieldID(group: "투구", name: "피홈런 억제"), control = FieldID(group: "투구", name: "제구")
+    var without = start[3].values
+    without[LeagueScale.groundBalls] = nil
+    check(reading.converted(homers, in: without, now: SaveIdentity(now)) == .missing(.incomplete))
+    if case .shown? = reading.converted(control, in: without, now: SaveIdentity(now)) {} else { check(false) }
+    // A status that nobody knows is no league.
+    check(LeagueReading(StudioLeagueScale(), identity: SaveIdentity(now)).league == .failure(.unavailable))
+
+    // Follows a job and its undoing, which know nothing of it.
+    editor.mockLeague = .first
+    editor.tab = .batting
+    let power = FieldID(group: "타격", name: "파워")
+    let field = editor.catalog!.fields.first { $0.id == power }!
+    func shown() -> Shown { editor.shown(field, editor.selected!, editor.planned(editor.selected!)) }
+    let old = shown()
+    check(old.isSame && old.now == old.planned && old.difference.isEmpty && old.detail == nil)
+    editor.setSplit(editor.selected!.values[power]! > 300 ? "150" : "500", .overall)
+    // What is entered shows before it is applied, and the value now stays beside it.
+    let preview = shown()
+    check(!preview.isSame && preview.now == old.now && preview.planned != old.now)
+    check(!preview.difference.isEmpty && preview.detail!.hasSuffix("(\(preview.difference))"))
+    editor.mockLeague = .missing // the stored values are planned all the same
+    let hidden = shown()
+    check(!hidden.isSame && hidden.difference.isEmpty && hidden.detail == "예상 환산 –")
+    check(hidden.now == .missing(.unavailable) && Shown.text(hidden.now) == "–")
+    check(editor.planned(editor.selected!)[power] != editor.selected!.values[power])
+    editor.mockLeague = .first
+    editor.applySplitToMock()
+    check(editor.jobs.count == 1 && shown().isSame && shown().now == preview.planned)
+    editor.previewUndo(editor.jobs[0])
+    editor.undoInMock()
+    check(shown() == old && editor.subjects == start)
+
+    // A field with a formula of its own needs no league; a wrong entry plans nothing.
+    editor.mockLeague = .missing
+    let speed = editor.catalog!.fields.first { $0.id == .speed }!
+    let before = editor.selected!.values[.speed]!
+    for (text, after) in [("250", 250), ("300", before), ("", before)] {
+        editor.setText(text, .speed)
+        let shown = editor.shown(speed, editor.selected!, editor.planned(editor.selected!))
+        check(shown.now == .shown(ShownFormula.general.shown(before)), text)
+        check(shown.planned == .shown(ShownFormula.general.shown(after)) && shown.isSame == (after == before), text)
+    }
+    check(Shown().detail == nil && Shown.text(nil) == "–")
+    // Averages that pass the checks but lead nowhere hide the value, and do not stop the app.
+    var sent = StudioLeagueScale()
+    sent.status = Int32(STUDIO_SCALE_ON.rawValue)
+    for i in 0..<8 { studio_ui_set_ability(&sent, UInt32(i), StudioUIAbility(average: 5, spread: 5e-324)) }
+    check(LeagueReading(sent, identity: SaveIdentity(now)).converted(relative[0].id, in: [relative[0].id: 600], now: SaveIdentity(now))
+        == .missing(.unavailable))
+}
+
+/// Whatever the mock league says, a real player's abilities are not converted.
+@MainActor func testLeagueApart() {
+    let model = openFields(), editor = openEditor()
+    for tab in [FieldTab.batting, .pitching] {
+        model.setTab(tab)
+        choose(model, REGULAR)
+        for league in MockLeague.allCases {
+            editor.mockLeague = league
+            let rows = model.rows.filter { LeagueScale.ability(of: $0.id) != nil }
+            check(!rows.isEmpty && rows.allSatisfy { $0.shown == nil && $0.shownText == "미확인" })
+        }
+    }
+}
+
 /// The host's list is what the catalog allows to be read, and the formulas are the game's.
 @MainActor func testFieldList() {
     let catalog = FieldCatalog(at: catalogURL)!
@@ -1679,6 +1801,26 @@ final class TestWindow: NSWindow {
     show(model, "splits-refused", width: 1180, height: 780, editor: other)
     other.step(3)
     show(model, "splits-pitcher", width: 1180, height: 780, editor: other)
+    let league = openEditor()
+    league.tab = .batting
+    show(model, "league-batting", width: 1180, height: 780, editor: league)
+    league.mockLeague = .second
+    show(model, "league-second-dark", width: 1180, height: 780, dark: true, editor: league)
+    league.mockLeague = .off
+    league.mockLeague = .second
+    league.setSplit("520", .overall)
+    show(model, "league-change-dark", width: 1180, height: 780, dark: true, editor: league)
+    league.mockLeague = .first
+    show(model, "league-change-smallest", width: 960, height: 600, editor: league)
+    league.clearSplit()
+    league.mockLeague = .off
+    show(model, "league-off-smallest", width: 960, height: 600, editor: league)
+    league.step(3)
+    league.tab = .pitching
+    league.mockLeague = .first
+    show(model, "league-pitching", width: 1180, height: 780, editor: league)
+    league.mockLeague = .yesterday
+    show(model, "league-yesterday", width: 1180, height: 780, editor: league)
     show(model, "editor-no-catalog", width: 960, height: 600, editor: MockPlayers.model(catalog: nil))
 }
 
@@ -1706,6 +1848,9 @@ MainActor.assumeIsolated {
     testLifecycle()
     testFieldList()
     testSplitApart()
+    testLeagueFormula()
+    testLeague()
+    testLeagueApart()
     testFields()
     testSearchAfterChange()
     testFieldsInvalidation()

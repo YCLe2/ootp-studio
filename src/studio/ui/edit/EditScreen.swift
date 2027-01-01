@@ -178,27 +178,107 @@ struct EditDetail: View {
 /// window the names stay next to their values.
 enum Column {
     static let name: CGFloat = 136, widestName: CGFloat = 220, kind: CGFloat = 32,
-               now: CGFloat = 74, new: CGFloat = 76, difference: CGFloat = 62
+               now: CGFloat = 66, shown: CGFloat = 32, new: CGFloat = 76, newShown: CGFloat = 54,
+               difference: CGFloat = 62, shownDifference: CGFloat = 54
+    /// Below this the expected converted value goes under a row that changes.
+    static let wide: CGFloat = 700
+}
+
+/// A value now and as it would be, converted. It is hidden when the league cannot be used, and
+/// the stored value stays.
+struct Shown: Equatable {
+    var now: LeagueReading.Converted?
+    var planned: LeagueReading.Converted?
+    /// Nothing is entered that changes the stored value.
+    var isSame = true
+
+    static func text(_ value: LeagueReading.Converted?) -> String {
+        if case .shown(let shown)? = value { "\(shown)" } else { "–" }
+    }
+
+    var difference: String {
+        guard !isSame, case .shown(let now)? = now, case .shown(let new)? = planned else { return "" }
+        return now == new ? "0" : EditText.signed(new - now)
+    }
+
+    /// Of a field that is not converted there is nothing to say.
+    var detail: String? {
+        guard !isSame, planned != nil else { return nil }
+        guard case .shown(let new)? = planned else { return "예상 환산 –" }
+        return "예상 환산 \(Self.text(now)) → \(new)\(difference == "0" ? " (그대로)" : " (\(difference))")"
+    }
+
+    var help: String {
+        if case .missing(let missing)? = now { return missing.text }
+        return now == nil ? "20~80 환산이 없거나 확인되지 않은 항목입니다" : LeagueStrip.meaning
+    }
+}
+
+/// One line of the table, its head included, so that all stand in the same columns.
+struct EditLine<Name: View, Input: View, Note: View>: View {
+    let isWide: Bool
+    let kind: Text
+    let now: Text
+    let shown: Shown
+    let difference: String
+    var head = false
+    @ViewBuilder let name: Name
+    @ViewBuilder let input: Input
+    @ViewBuilder let note: Note
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                name.lineLimit(1).frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
+                kind.frame(width: Column.kind, alignment: .leading)
+                now.frame(width: Column.now, alignment: .trailing)
+                Text(head ? "환산" : Shown.text(shown.now)).foregroundStyle(.secondary)
+                    .frame(width: Column.shown, alignment: .trailing).help(shown.help)
+                    .accessibilityLabel(head ? "환산" : "환산 \(Shown.text(shown.now))")
+                input.frame(width: Column.new, alignment: .trailing)
+                if isWide {
+                    Text(head ? "예상 환산" : shown.isSame || shown.planned == nil ? "" : Shown.text(shown.planned))
+                        .frame(width: Column.newShown, alignment: .trailing).help(shown.help)
+                }
+                Text(difference).fontWeight(.semibold).minimumScaleFactor(0.7)
+                    .frame(width: isWide ? Column.difference : 46, alignment: .trailing)
+                if isWide {
+                    Text(head ? "환산 차이" : shown.difference).fontWeight(.semibold)
+                        .frame(width: Column.shownDifference, alignment: .trailing)
+                }
+                note.font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+            }
+            .lineLimit(1)
+            .frame(height: head ? nil : 26)
+            if !isWide, !head, let detail = shown.detail {
+                Text(detail).font(.caption).foregroundStyle(.tint).padding(.bottom, 4)
+            }
+        }
+        .monospacedDigit()
+        .padding(.horizontal, 16)
+    }
 }
 
 struct FieldTable: View {
     @ObservedObject var model: EditModel
     let subject: EditSubject
 
-    var body: some View {
+    var body: some View { GeometryReader { table(isWide: $0.size.width >= Column.wide) } }
+
+    private func table(isWide: Bool) -> some View {
         let fields = model.shownFields
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("항목").frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
-                Text("구분").frame(width: Column.kind, alignment: .leading)
-                Text("현재 내부값").frame(width: Column.now, alignment: .trailing)
-                Text("변경 예정").frame(width: Column.new, alignment: .trailing)
-                    .help("변경 예정 내부값. 화면 표시값이나 스카우트 평가가 아닙니다.")
-                Text("차이").frame(width: Column.difference, alignment: .trailing)
-                Text("입력 범위와 상태").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+        let planned = model.planned(subject)
+        return VStack(spacing: 0) {
+            EditLine(isWide: isWide, kind: Text("구분"), now: Text("내부값"), shown: Shown(),
+                     difference: isWide ? "내부 차이" : "차이", head: true) {
+                Text("항목")
+            } input: {
+                Text("변경 예정").help("변경 예정 내부값. 화면 표시값이나 스카우트 평가가 아닙니다.")
+            } note: {
+                Text("입력")
             }
-            .font(.callout.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-            .padding(.horizontal, 16).padding(.vertical, 5)
+            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            .padding(.vertical, 5)
             Divider()
             if fields.isEmpty {
                 Text("이 조건에 맞는 항목이 없습니다.").foregroundStyle(.secondary)
@@ -207,14 +287,20 @@ struct FieldTable: View {
                 ScrollView {
                     // Not lazy, so that the tab key reaches the fields out of sight.
                     VStack(spacing: 0) {
+                        if fields.contains(where: { LeagueScale.ability(of: $0.id) != nil }) {
+                            LeagueStrip(model: model)
+                            Divider()
+                        }
                         if model.tab == .batting, model.visibility != .hidden {
-                            SplitSection(model: model, subject: subject)
+                            SplitSection(model: model, subject: subject, planned: planned, isWide: isWide)
                         }
                         ForEach(Array(fields.enumerated()), id: \.element.id) { place, field in
                             if place == 0 || fields[place - 1].id.group != field.id.group {
                                 GroupHeader(name: field.id.group, block: model.commonBlock(field.id.group))
                             }
                             FieldRow(model: model, field: field, value: subject.values[field.id],
+                                     shown: model.shown(field, subject, planned),
+                                     planned: planned[field.id], isWide: isWide,
                                      showsBlock: field.block != model.commonBlock(field.id.group))
                         }
                     }
@@ -247,30 +333,27 @@ struct FieldRow: View {
     @ObservedObject var model: EditModel
     let field: EditField
     let value: Int?
+    let shown: Shown
+    let planned: Int?
+    let isWide: Bool
     let showsBlock: Bool
 
     var body: some View {
         let entry = model.entry(field.id)
-        HStack(spacing: 8) {
-            Text(field.id.name).lineLimit(1).help(field.id.name)
+        EditLine(isWide: isWide,
+                 kind: Text(field.isHidden ? "숨김" : "공개")
+                     .foregroundStyle(field.isHidden ? AnyShapeStyle(.purple) : AnyShapeStyle(.secondary)),
+                 now: Text(value.map { "\($0)" } ?? "–")
+                     .foregroundStyle(field.rule == nil ? .secondary : .primary),
+                 shown: shown, difference: difference) {
+            Text(field.id.name).help(field.id.name)
                 .foregroundStyle(field.rule == nil ? .secondary : .primary)
-                .frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
-            Text(field.isHidden ? "숨김" : "공개")
-                .foregroundStyle(field.isHidden ? AnyShapeStyle(.purple) : AnyShapeStyle(.secondary))
-                .frame(width: Column.kind, alignment: .leading)
-            Text(value.map { "\($0)" } ?? "–")
-                .foregroundStyle(field.rule == nil ? .secondary : .primary)
-                .frame(width: Column.now, alignment: .trailing)
-            input(entry).frame(width: Column.new, alignment: .trailing)
-            Text(difference(entry)).fontWeight(.semibold)
-                .frame(width: Column.difference, alignment: .trailing)
-            note(entry).font(.callout).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+        } input: {
+            input(entry)
+        } note: {
+            note(entry)
         }
-        .monospacedDigit()
-        .padding(.horizontal, 16)
-        .frame(height: 26)
-        .background(isChanged(entry) ? Color.accentColor.opacity(0.1) : .clear)
+        .background(shown.isSame ? .clear : Color.accentColor.opacity(0.1))
         .overlay(alignment: .bottom) { Divider().opacity(0.5) }
         .accessibilityElement(children: .contain)
     }
@@ -284,6 +367,9 @@ struct FieldRow: View {
                 .multilineTextAlignment(.trailing)
                 .frame(width: 72)
                 .accessibilityLabel("\(field.id.name) 변경 예정 내부값")
+        } else if let planned, !shown.isSame { // from both sides of an ability
+            Text("\(planned)").foregroundStyle(.tint).padding(.trailing, 7)
+                .help("위의 좌우 능력치에 입력한 값으로 계산했습니다")
         } else {
             Image(systemName: "lock").foregroundStyle(.tertiary)
                 .help(field.block?.long ?? "")
@@ -294,7 +380,7 @@ struct FieldRow: View {
     @ViewBuilder private func note(_ entry: Entry) -> some View {
         switch (field.support, entry) {
         case (.blocked(let block), _):
-            Text(showsBlock ? block.short : "").foregroundStyle(.secondary).help(block.long)
+            Text(showsBlock ? block.short : "잠김").foregroundStyle(.secondary).help(block.long)
         case (.editable, .wrong(let reason)):
             Label(reason, systemImage: "exclamationmark.circle").foregroundStyle(.red).help(reason)
         case (.editable, .same):
@@ -310,9 +396,9 @@ struct FieldRow: View {
         }
     }
 
-    private func isChanged(_ entry: Entry) -> Bool { if case .change = entry { true } else { false } }
-    private func difference(_ entry: Entry) -> String {
-        if case .change(let change) = entry { EditText.signed(change.difference) } else { "" }
+    private var difference: String {
+        guard !shown.isSame, let value, let planned else { return "" }
+        return EditText.signed(planned - value)
     }
 }
 

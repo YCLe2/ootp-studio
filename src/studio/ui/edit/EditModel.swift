@@ -112,6 +112,38 @@ final class EditModel: ObservableObject {
         selection = self.subjects.first?.id
     }
 
+    // MARK: The made-up league
+
+    @Published var mockLeague = MockLeague.first
+    private var save: StudioReadonlyIdentity {
+        StudioReadonlyIdentity(generation: 1, organization_id: 1, team_id: 1, date: date)
+    }
+    var identity: SaveIdentity { SaveIdentity(save) }
+    var league: LeagueReading { mockLeague.reading(save) }
+
+    /// On the 20 to 80 scale: relative to the league, or for a field without one by the formula
+    /// that needs none. Nil if the game does not show the field so, or nobody knows how.
+    func converted(_ field: EditField, _ values: [FieldID: Int]) -> LeagueReading.Converted? {
+        if let relative = league.converted(field.id, in: values, now: identity) { return relative }
+        guard case .formula(let formula) = field.conversion, let raw = values[field.id] else { return nil }
+        return .shown(formula.shown(raw))
+    }
+
+    /// The values as they would be with all that is entered, both sides of an ability included.
+    func planned(_ subject: EditSubject) -> [FieldID: Int] {
+        var values = subject.values
+        for change in changes(subject) { values[change.field] = change.after }
+        if subject.id == selection, case .preview(let preview) = splitState {
+            for (part, id) in SplitAbility.fields(splitName) { values[id] = Int(preview.after[part]) }
+        }
+        return values
+    }
+
+    func shown(_ field: EditField, _ subject: EditSubject, _ planned: [FieldID: Int]) -> Shown {
+        Shown(now: converted(field, subject.values), planned: converted(field, planned),
+              isSame: subject.values[field.id] == planned[field.id])
+    }
+
     // MARK: Finding
 
     var found: [EditSubject] {
