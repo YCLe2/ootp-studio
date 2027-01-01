@@ -65,11 +65,49 @@ echo x > "$game/new"; differs "생김"; rm -r "$game"; differs "없어짐 $game"
 new; if python3 -I tests/live/box.py compare "$work" 2>/dev/null; then fail "compared without a record"; fi
 
 # Saves that the game did not finish.
-save="$ISO_HOME/Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games/a.lg"; mkdir -p "$save"
+all="$ISO_HOME/Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games"; save="$all/a.lg"; mkdir -p "$save"
+core=(players teams coaches human_managers world names parks text_data retired)
+fill() { mkdir -p "$1/news"; local part; for part in "${core[@]}"; do echo "$2" > "$1/$part.dat"; done; echo "$2" > "$1/news/n"; sleep 0.01; echo "$2" > "$1/flag_save_completed.dat"; }
 saves() { python3 -I tests/live/box.py saves "$work" 2>/dev/null; }
 if saves; then fail "a save without marks"; fi
-touch "$save/flag_save_completed.dat"; saves || fail "a finished save"
-touch "$save/flag_save_started.dat"; if saves; then fail "a save that was still being written"; fi
+fill "$save" 1; saves || fail "a finished save"
+touch "$save/flag_save_started.dat"; if saves; then fail "a save that was still being written"; fi; rm "$save/flag_save_started.dat"
+: > "$save/world.dat"; touch "$save/flag_save_completed.dat"; if saves; then fail "an empty core file"; fi
+echo later > "$save/world.dat"; if saves; then fail "changed after it was finished"; fi
+
+echo 1 > "$save/world.dat"; touch "$save/flag_save_completed.dat"; saves || fail "a repaired save"
+ln -s a.lg "$all/l.lg"; if saves; then fail "a save that is a link"; fi
+
+# The saves before and after: what is gone, moved, damaged, saved on purpose or new.
+kept() { new; all="$ISO_HOME/Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games"; save="$all/a.lg"; fill "$save" 1; fill "$all/b b.lg" 1; mkdir "$save/temp"; python3 -I tests/live/box.py record "$work"; }
+same() { python3 -I tests/live/box.py compare "$work" "$@" > "$root/said" 2>&1 || fail "refused: $(cat "$root/said")"; }
+kept; same; echo x > "$save/temp/x"; same
+rm -r "$save"; differs "기존 세이브가 없어짐: a.lg"
+fill "$save" 1; differs "다른 것이 생김: a.lg"
+kept; mv "$save" "$all/c.lg"; differs "옮겨짐: a.lg → c.lg"
+kept; mv "$save" "$ISO_HOME/away"; differs "옮겨짐: a.lg → home/away"
+kept; rm -r "$all"; differs "saved_games 폴더가 없어짐"; differs "없어짐: b b.lg"
+kept; mv "$all" "$all.old"; ln -s "$all.old" "$all"; differs "폴더가 아님"
+for part in "${core[@]}" flag_save_completed; do kept; rm "$save/$part.dat"; differs "바뀜: a.lg ($part.dat)"; done
+kept; rm "$save/news/n"; differs "바뀜: a.lg (news/n)"
+# The same size, time and file, and other contents: only the hash tells.
+kept; python3 -I - "$save/world.dat" <<'X'
+import os, sys
+old = os.stat(sys.argv[1])
+with open(sys.argv[1], "r+") as file: file.write("2")
+os.utime(sys.argv[1], ns=(old.st_atime_ns, old.st_mtime_ns)); new = os.stat(sys.argv[1])
+assert (old.st_size, old.st_mtime_ns, old.st_ino) == (new.st_size, new.st_mtime_ns, new.st_ino)
+X
+differs "바뀜: a.lg (world.dat)"
+# A new save beside the old ones is fine, also when it is not named; one that is not finished is not.
+kept; fill "$all/n.lg" 1; same; [[ $(cat "$root/said") == "새 세이브: n.lg" ]] || fail "$(cat "$root/said")"; rm "$all/n.lg/teams.dat"; differs "핵심 파일이 없거나 빈 세이브: teams.dat: n.lg"
+kept; fill "$all/n.lg" 1; rm -r "$save"; differs "기존 세이브가 없어짐: a.lg"   # new and gone at once
+# Saved on purpose: only the one that was named, and only if it is whole.
+kept; sleep 0.01; fill "$save" 2; differs "저장하지 않은 세이브가 바뀜: a.lg"; same a.lg
+named() { local said; if said=$(python3 -I tests/live/box.py compare "$work" a.lg 2>&1); then fail "not noticed: $1"; fi; [[ "$said" == *"$1"* ]] || fail "$said"; }
+rm "$save/retired.dat"; named "핵심 파일이 없거나 빈 세이브: retired.dat: a.lg"
+kept; named "저장되지 않음: a.lg"; rm -r "$save"; named "저장했다는 세이브가 없음: a.lg"
+kept; sleep 0.01; fill "$save" 2; touch "$save/flag_save_started.dat"; named "저장이 끝나지 않은"
 
 # isolated.sh around a pretend game: how it ended is told apart, and a bad end closes the clone.
 run() { bash tests/studio/live/isolated.sh "$@" 2>&1; }
@@ -87,6 +125,7 @@ game_is 'kill -SEGV $$'; ended; said 1 "ended abnormally"; out=$(run start "$wor
 save="Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games/a.lg"
 game_is "mkdir -p \"\$HOME/$save\"; touch \"\$HOME/$save/flag_save_started.dat\"; kill -9 \$\$"; ended; said 1 "저장이 끝나지 않은"
 game_is 'exit 0'; ended; echo x > "$game/new"; said 1 "생김"
+rm "$game/new"; said 1 "rejected before"; rm "$work/guard/started"; refuses "다시 쓰지 않는 복제본" "a rejected clone"; out=$(run start "$work") && fail "started a rejected clone"
 game_is 'exit 0'; ended; rm "$work/guard/ended"; said 1 "not known"
 
 [[ "$(outside)" == "$before" ]] || fail "something outside changed"

@@ -4,8 +4,10 @@
 #   isolated.sh setup <work>   clones the game (tests/live/isolate.sh) and builds the host
 #   isolated.sh start <work>   starts the clone in the background and prints its PID;
 #                              OOTP_TEST_PROGRESS=1 adds the recorder progress.c
-#   isolated.sh finish <work>  after the game has ended: how it ended, whether the game's files
-#                              changed and whether a save was left half written. No new start before.
+#   isolated.sh finish <work> [save.lg ...]
+#                              after the game has ended: how it ended, whether the game's files changed
+#                              and whether each save is as it was. Name the saves the test saved on purpose.
+#                              No new start before. What fails here once is never started again.
 # Stop it with "kill <PID>" when no save is being written. The game's own Quit empties its temp
 # folder, which in an old clone was the game's folder (plan/02-pipeline/isolation.txt). The
 # clone is now made so that it cannot be, but that was not tried with the real game yet.
@@ -49,6 +51,7 @@ setup)
 start)
     [[ -f $work/ready ]] || { echo "run setup first" >&2; exit 1; }
     [[ ! -e $work/guard/started ]] || { echo "the last game was not finished: isolated.sh finish $work" >&2; exit 1; }
+    python3 -I tests/live/box.py check "$work"
     python3 -I tests/live/box.py saves "$work"
     python3 -I tests/live/box.py record "$work" "$HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
     rm -f "$work/guard/ended"; touch "$work/guard/started"
@@ -71,6 +74,7 @@ start)
 finish)
     [[ -s $work/guard/started ]] || { echo "no game was started" >&2; exit 1; }
     if kill -0 "$(cat "$work/guard/started")" 2>/dev/null; then echo "the game is still running" >&2; exit 1; fi
+    [[ ! -e $work/guard/rejected ]] || { echo "this clone was rejected before" >&2; exit 1; }
     bad=0
     case $(cat "$work/guard/ended" 2>/dev/null) in
         0) echo "ended by itself" ;;
@@ -78,9 +82,8 @@ finish)
         "") echo "it is not known how the game ended"; bad=1 ;;
         *) echo "ended abnormally: $(cat "$work/guard/ended")"; bad=1 ;;
     esac
-    python3 -I tests/live/box.py compare "$work" || bad=1
-    python3 -I tests/live/box.py saves "$work" || bad=1
-    ((bad == 0)) || { echo "do not use this clone again" >&2; exit 1; }
+    python3 -I tests/live/box.py compare "$work" "${@:3}" || bad=1
+    ((bad == 0)) || { python3 -I tests/live/box.py reject "$work"; echo "do not use this clone again" >&2; exit 1; }
     rm "$work/guard/started" "$work/guard/ended"
     echo "nothing else changed"
     ;;
