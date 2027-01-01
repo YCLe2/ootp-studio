@@ -184,35 +184,18 @@ struct FieldCatalog {
     }
 }
 
-/// The game's own conversions to the 20 to 80 scale, as in tests/studio/live/fields.py. They
-/// do not stop at 80. What a scout sees, or another scale, is something else.
+/// The game's own conversion to the 20 to 80 scale that needs nothing but the value, as in
+/// tests/studio/live/fields.py. It does not stop at 80. Abilities go through the averages of a
+/// league first, which nobody reads yet, so there is no formula for them here. What a scout
+/// sees, or another scale, is something else.
 enum ShownFormula: String {
-    case general = "일반식", ability = "능력치식"
+    case general = "일반식"
 
     func shown(_ raw: Int) -> Int {
-        switch self {
-        case .general: Self.general(raw)
-        case .ability: Self.ability(raw)
-        }
-    }
-
-    private static func general(_ raw: Int) -> Int {
         raw == 0 ? 0 : max(20, 20 + 5 * rounded(Double(raw - 1) / (200.0 / 12)))
     }
 
-    /// 600 is bent into 250, partly in the game's single precision.
-    private static func ability(_ raw: Int) -> Int {
-        guard raw != 0 else { return 0 }
-        let raw = min(raw, 600)
-        let pieces: [(low: Int, high: Int, span: Int, start: Double, end: Double)] = [
-            (1, 150, 149, -65, 10), (150, 300, 150, 10, 60), (300, 350, 50, 60, 75),
-            (350, 400, 50, 75, 100), (400, 500, 100, 100, 200), (500, 601, 100, 200, 250)]
-        let piece = pieces.first { raw < $0.high }!
-        let part = Double(Float(Double(raw - piece.low) / Double(piece.span)))
-        return general(max(1, rounded(Double(Float(piece.end * part)) + (1 - part) * piece.start)))
-    }
-
-    private static func rounded(_ value: Double) -> Int { Int(value < 0 ? value - 0.5 : value + 0.5) }
+    private func rounded(_ value: Double) -> Int { Int(value < 0 ? value - 0.5 : value + 0.5) }
 }
 
 /// The groups of the catalog as the screen divides them.

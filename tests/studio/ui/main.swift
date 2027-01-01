@@ -1121,12 +1121,15 @@ struct SameNumbers: RandomNumberGenerator {
     check(FieldTab.contract.group == nil && FieldTab.other.group == nil)
     let places = Dictionary(uniqueKeysWithValues: catalog.fields.map { ($0.id, $0) })
     check(places[.speed]!.conversion == .formula(.general) && places[.workEthic]!.conversion == .none)
-    check(places[FieldID(group: "타격", name: "삼진 회피")]!.conversion == .formula(.ability))
-    // Read, but never converted: the formula is known not to fit. And still not to be edited.
+    // Read, but never converted: that takes the averages of a league. And still not to be edited.
     let rawOnly = catalog.fields.filter { $0.reading == .allowed && $0.conversion == .unknown }
     check(Set(rawOnly.map { $0.id.name.components(separatedBy: " (")[0] })
-        == ["파워", "갭", "선구안", "BABIP", "제구", "피홈런 억제", "피BABIP"] && rawOnly.count == 21)
-    check(rawOnly.allSatisfy { $0.rule == nil && !$0.isConfirmed })
+        == ["파워", "갭", "선구안", "삼진 회피", "BABIP", "제구", "피홈런 억제", "피BABIP"] && rawOnly.count == 24)
+    check(catalog.fields.allSatisfy { !["타격", "투구"].contains($0.id.group) || $0.conversion != .formula(.general)
+        || $0.id.name.hasPrefix("번트") })
+    // The stored value of 삼진 회피 is as certain as before; only its conversion is not.
+    check(places[FieldID(group: "타격", name: "삼진 회피")]!.isConfirmed)
+    check(rawOnly.allSatisfy { $0.rule == nil })
     for name in ["컨택", "컨택 (좌투수 상대)", "컨택 (우투수 상대)"] {
         check(places[FieldID(group: "타격", name: name)]!.reading == .calculated, name)
     }
@@ -1134,10 +1137,9 @@ struct SameNumbers: RandomNumberGenerator {
     check(catalog.fields.filter { $0.reading == .allowed }.count == 74)
     // By the same rules as tests/studio/live/fields.py, which met the game's own values.
     let expected = ProcessInfo.processInfo.environment["OOTP_TEST_SHOWN"]!.split(separator: ",").map { Int($0)! }
-    check(expected.count == 1302)
+    check(expected.count == 651)
     for raw in 0...650 {
         check(ShownFormula.general.shown(raw) == expected[raw], "general \(raw)")
-        check(ShownFormula.ability.shown(raw) == expected[651 + raw], "ability \(raw)")
     }
     let line = text.split(whereSeparator: \.isNewline).map(String.init)
     let speed = line.first { $0.hasPrefix("주루,스피드,") }!
@@ -1145,6 +1147,7 @@ struct SameNumbers: RandomNumberGenerator {
     check(FieldCatalog(csv: line[0] + "\n" + speed) != nil)
     for (old, new) in [(",원값과 환산값", ",원값"), (",원값과 환산값", ",원값만"), (",원값과 환산값", ",읽기"),
                        (",원값과 환산값", ","), (",확인: 일반식,", ",미확인,"), (",확인: 일반식,", ",확인: 새 식,"),
+                       (",확인: 일반식,", ",확인: 능력치식,"),
                        (",원값,", ",계산값(저장됨),")] {
         check(speed.contains(old) && FieldCatalog(csv: line[0] + "\n" + speed.replacingOccurrences(of: old, with: new)) == nil,
               "\(old) \(new)")
@@ -1178,7 +1181,8 @@ struct SameNumbers: RandomNumberGenerator {
     settle(model)
     let power = model.rows.first { $0.id.name == "파워" }!
     check(model.rows.count == 22 && power.shown == nil && power.shownText == "미확인" && power.raw > 0)
-    check(model.rows.first { $0.id.name == "삼진 회피" }!.shownText != "미확인")
+    let avoid = model.rows.filter { $0.id.name.hasPrefix("삼진 회피") }
+    check(avoid.count == 3 && avoid.allSatisfy { $0.raw > 0 && $0.shown == nil && $0.shownText == "미확인" })
     check(model.rows.first { $0.id.name == "타격 손" }.map { $0.shownText == "–" } != false)
     check(model.calculated == ["컨택"] && model.uncertainCount == 10 && model.leavesOutPotential)
     check(!model.rows.contains { $0.id.name.hasPrefix("컨택") || $0.id.name.contains("잠재") })

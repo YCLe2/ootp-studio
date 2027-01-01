@@ -94,7 +94,7 @@ def main():
         # Nothing exported is a verdict of its own, and it has to be said beforehand.
         code, said = run(output(), export=False)
         assert code == 3 and "판정: 원값만 맞음. CSV 대조는 하지 않았다: 챌린지 모드" in said and "CSV와 맞음" not in said
-        old = [row for row in ROWS if row["조회"] != "원값만"]
+        old = [row for row in ROWS if row["필드"].split(" (")[0] not in tool["ADDED_IN_6"]]
         assert len(old) == 53 and run(output(old, 5))[0] == 0
         refused("값이 빠졌거나 남는다", output(old, 6))
         refused("값이 빠졌거나 남는다", output(ROWS, 5))

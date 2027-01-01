@@ -29,8 +29,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 live = runpy.run_path(str(HERE / "fields.py"), run_name="fields")
 HANDS = {"1": "우", "2": "좌", "3": "양"}
 GROUPS = {"주루": 1, "성격": 1, "타격": 2, "투구": 3, "투구 기타": 3, "수비": 4}
-# What each version of the protocol sends, as the catalog calls it, and how many that is.
-SENT = {5: (("원값과 환산값", "원값"), 53), 6: (("원값과 환산값", "원값", "원값만"), 74)}
+# How many fields each version of the protocol sends, and the abilities that came later.
+SENT = {5: 53, 6: 74}
+ADDED_IN_6 = ("파워", "갭", "선구안", "BABIP", "제구", "피홈런 억제", "피BABIP")
 ROW = re.compile(r"field (-?\d+) (\d+) (-?\d+) (\d+) 0x([0-9a-f]+) (-?\d+)")
 WHO = re.compile(r"(start|end) organization (-?\d+) team (-?\d+) date (\d+) generation ([0-9a-f]+)")
 OLD_WHO = re.compile(r"organization (-?\d+) team (-?\d+) date (\d+)(?: generation ([0-9a-f]+))?")
@@ -42,8 +43,9 @@ def expected(rows, protocol):
     """Group of every place that this version sends."""
     if protocol not in SENT:
         sys.exit(f"no list of fields for protocol {protocol}")
-    kinds, count = SENT[protocol]
-    places = {int(row["위치"], 16): GROUPS[row["분류"]] for row in rows if row["조회"] in kinds}
+    count = SENT[protocol]
+    places = {int(row["위치"], 16): GROUPS[row["분류"]] for row in rows
+              if row["조회"].startswith("원값") and (protocol > 5 or row["필드"].split(" (")[0] not in ADDED_IN_6)}
     if len(places) != count:
         sys.exit(f"the catalog no longer has the {count} fields of protocol {protocol}")
     return places
