@@ -8,7 +8,8 @@ app="$out/OOTP Studio.app/Contents"
 target=$(uname -m)-apple-macosx14.0
 objects=$(mktemp -d)
 trap 'rm -rf "$objects"' EXIT
-mkdir -p "$app/MacOS"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp src/studio/editor/catalog/fields.csv "$app/Resources/"
 . tools/studio-app-sources.sh
 for file in "${studio_c[@]}"; do
     clang -target "$target" -std=c11 -O2 -Wall -Wextra -Werror -Isrc -c "$file" \

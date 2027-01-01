@@ -2,10 +2,22 @@ import SwiftUI
 
 /// A screen of the app. New ones of the Assistant and the Editor are added here.
 enum Screen: String, CaseIterable, Identifiable {
-    case comparePlayers
+    case comparePlayers, editPlayer
     var id: String { rawValue }
-    var title: String { "선수 비교" }
-    var symbol: String { "person.2" }
+
+    var title: String {
+        switch self {
+        case .comparePlayers: return "선수 비교"
+        case .editPlayer: return "선수 편집"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .comparePlayers: return "person.2"
+        case .editPlayer: return "slider.horizontal.3"
+        }
+    }
 }
 
 /// Which screen is open. An object, as @State needs Xcode's macros to build.
@@ -15,28 +27,34 @@ final class Navigation: ObservableObject {
 
 struct StudioWindow: View {
     @ObservedObject var model: CompareModel
-    @StateObject private var navigation = Navigation()
+    @ObservedObject var editor: EditModel
+    @ObservedObject var navigation: Navigation
 
     var body: some View {
         NavigationSplitView {
             List(selection: $navigation.screen) {
-                Section("Assistant") {
-                    ForEach(Screen.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                Section("Editor") {
-                    Text("아직 제공하지 않습니다").foregroundStyle(.secondary)
-                }
+                Section("Assistant") { link(.comparePlayers) }
+                Section("Editor") { link(.editPlayer) }
             }
             .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 220)
         } detail: {
             VStack(spacing: 0) {
-                StatusBar(model: model)
-                Divider()
-                CompareScreen(model: model)
+                if navigation.screen == .editPlayer {
+                    // Not the status bar: nothing here belongs to the game it speaks of.
+                    EditScreen(model: editor)
+                } else {
+                    StatusBar(model: model)
+                    Divider()
+                    CompareScreen(model: model)
+                }
             }
             .navigationTitle(navigation.screen?.title ?? "OOTP Studio")
         }
         .frame(minWidth: 960, minHeight: 600)
+    }
+
+    private func link(_ screen: Screen) -> some View {
+        Label(screen.title, systemImage: screen.symbol).tag(screen)
     }
 }
 

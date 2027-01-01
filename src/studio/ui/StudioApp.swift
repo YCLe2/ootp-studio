@@ -4,10 +4,13 @@ import SwiftUI
 struct StudioApp: App {
     @StateObject private var model = CompareModel(
         reader: GameReader(ask: studio_client_ask, user: strdup(socketPath)))
+    @StateObject private var editor = MockPlayers.model(
+        catalog: Bundle.main.url(forResource: "fields", withExtension: "csv"))
+    @StateObject private var navigation = Navigation()
 
     var body: some Scene {
         Window("OOTP Studio", id: "main") {
-            StudioWindow(model: model)
+            StudioWindow(model: model, editor: editor, navigation: navigation)
                 .onAppear { model.start() }
                 .onDisappear { model.stop() }
         }
