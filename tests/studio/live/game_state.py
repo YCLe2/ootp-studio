@@ -280,6 +280,7 @@ def test_blind_spot():
     assert refusals(quiet()) != []
 
 
-for test in (test_states, test_bad_input, test_over_time, test_two_conditions, test_blind_spot):
-    test()
-print("game state table (model only): ok")
+if __name__ == "__main__":
+    for test in (test_states, test_bad_input, test_over_time, test_two_conditions, test_blind_spot):
+        test()
+    print("game state table (model only): ok")

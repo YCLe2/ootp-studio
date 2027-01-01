@@ -7,6 +7,8 @@
 #   isolated.sh finish <work> [save.lg ...]
 #                              after the game has ended: how it ended, whether the game's files changed
 #                              and whether each save is as it was. Name the saves the test saved on purpose.
+#                              The game saves without asking when it quits or goes to its start screen, and
+#                              a run of days writes auto-save even if it stops before the first day is over.
 #                              No new start before. What fails here once is never started again.
 # Exporting the CSV files and opening a player's page write to the player records (game-actions.txt):
 # copy the records before either, and never call a save unchanged after one.
