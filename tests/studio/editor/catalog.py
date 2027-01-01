@@ -1,7 +1,8 @@
 """Checks src/studio/editor/catalog/fields.csv itself; needs neither the game nor a save.
 
 usage: python3 -I catalog.py [--write]
-The columns in EVIDENCE follow from the others by evidence(); --write stores them again.
+The columns in JUDGED follow from every observation in observations.csv by judge(), those in
+EVIDENCE from the others by evidence(); --write stores them again.
 The catalog lists candidates only: until recovery is proven (E04, E05) and #17 is
 closed, no line may allow a write.
 """
@@ -12,6 +13,8 @@ import re
 import sys
 
 CATALOG = pathlib.Path(__file__).resolve().parents[3] / "src/studio/editor/catalog/fields.csv"
+OBSERVATIONS = CATALOG.with_name("observations.csv")
+JUDGED = ("대조 결과", "표본", "관찰 범위", "확인 수준")
 SIZES = {"u8": 1, "s16": 2, "s32": 4}
 # The most a comparison result allows; tests/studio/live/fields.py says what each means.
 LEVELS = {"값 일치": ("확인",), "식 일치": ("확인",), "순서만 일치": ("부분 확인",),
@@ -24,6 +27,38 @@ SCREEN = ("주루", "성격", "타격", "타격 잠재", "투구", "투구 기�
 FIRST_EDITS = (("주루", "스피드"), ("성격", "성실성"))  # plan/02-pipeline/first-edits.txt
 METHOD = re.compile(r"없음|같음|역순|일반식|능력치식|(잠재|조합):0x[0-9a-f]{3}")
 RECORD = 0x1500
+
+
+def judge(row, seen):
+    """What all observations of a field say together. One contradiction outweighs every match,
+    and a thin sample counts only where no observation says more."""
+    def kind(line):
+        return line["대조 결과"].partition(":")[0]
+
+    order = ("어긋남", "불완전", "순서만 일치", "식 일치", "값 일치", "표본 부족", "내보내기에 없음")
+    worst = min(seen, key=lambda line: order.index(kind(line)))  # the first of the equally bad
+    result = worst["대조 결과"]
+    against = sum(kind(line) == "어긋남" for line in seen)
+    if 0 < against < len(seen):
+        result += f" (관찰 {len(seen)}회 중 {against}회)"
+    ranges = [[int(end) for end in line["관찰 범위"].split("~")] for line in seen]
+    levels = LEVELS[kind(worst)]
+    return {"대조 결과": result, "표본": worst["표본"],
+            "관찰 범위": f"{min(low for low, _ in ranges)}~{max(high for _, high in ranges)}",
+            "확인 수준": row["확인 수준"] if row["확인 수준"] in levels else levels[0]}
+
+
+def by_field(lines, rows):
+    """Observations by field. Each has to cover every field of the catalog once."""
+    found, names = collections.defaultdict(list), collections.defaultdict(list)
+    for line in lines:
+        found[line["분류"], line["필드"]].append(line)
+        names[line["관찰"]].append((line["검증 빌드"], line["분류"], line["필드"]))
+    wanted = sorted((row["검증 빌드"], row["분류"], row["필드"]) for row in rows)
+    for name, fields in names.items():
+        if not name or sorted(fields) != wanted:
+            sys.exit(f"an observation does not cover the catalog: {name}")
+    return found
 
 
 def evidence(row):
@@ -112,18 +147,45 @@ def problems(rows):
             yield f"no confirmed field: {kind}"
 
 
+def judge_problems():
+    """judge() with made-up observations."""
+    def result(*kinds, level="확인"):
+        lines = [{"대조 결과": kind, "표본": str(n), "관찰 범위": f"{-n}~{n}"} for n, kind in enumerate(kinds)]
+        out = judge({"확인 수준": level}, lines)
+        return out["대조 결과"], out["확인 수준"], out["관찰 범위"]
+
+    for seen, wanted in (
+            (("값 일치", "어긋남: x", "값 일치"), ("어긋남: x (관찰 3회 중 1회)", "정적 근거만", "-2~2")),
+            (("어긋남: x", "어긋남: y"), ("어긋남: x", "정적 근거만", "-1~1")),
+            (("식 일치", "순서만 일치: x"), ("순서만 일치: x", "부분 확인", "-1~1")),
+            (("값 일치", "표본 부족"), ("값 일치", "확인", "-1~1")),
+            (("표본 부족", "표본 부족"), ("표본 부족", "정적 근거만", "-1~1")),
+            (("값 일치", "불완전: 값 일치"), ("불완전: 값 일치", "부분 확인", "-1~1"))):
+        if result(*seen) != wanted or result(*reversed(seen))[1] != wanted[1]:
+            yield f"judged wrongly: {seen}"
+
+
 def main():
     with open(CATALOG, encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file))
     if sys.argv[1:] == ["--write"]:
+        with open(OBSERVATIONS, encoding="utf-8", newline="") as file:
+            seen = by_field(csv.DictReader(file), rows)
         for row in rows:
+            row.update(judge(row, seen[row["분류"], row["필드"]]))
             row.update(evidence(row))
         with open(CATALOG, "w", encoding="utf-8", newline="") as file:
             writer = csv.DictWriter(file, rows[0], lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
+    with open(OBSERVATIONS, encoding="utf-8", newline="") as file:
+        seen = by_field(csv.DictReader(file), rows)
     found = list(problems(rows))
-    known = len(found)
+    found += [f"{row['필드']}: does not follow from the observations" for row in rows
+              if any(row[key] != value
+                     for key, value in judge(row, seen[row["분류"], row["필드"]]).items())]
+    found += judge_problems()
+    known = len(list(problems(rows)))
     good = dict(rows[0], 필드="시험", 위치="0x200")  # a place no field uses
     if len(list(problems(rows + [good]))) != known:
         found.append("a correct line was refused")
