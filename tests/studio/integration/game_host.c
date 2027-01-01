@@ -1136,7 +1136,8 @@ static void test_fields(void)
     CHECK(fields.values[7].place == 0xab && fields.values[7].value == 232);
     CHECK(fields_of(id, 100, 20000220, STUDIO_READONLY_HITTING, &fields) ==
           STUDIO_READONLY_OK);
-    CHECK(fields.values[0].value == -2 && fields.values[2].value == 573);
+    CHECK(fields.values[3].place == 0xa8c && fields.values[3].value == -2);
+    CHECK(fields.values[9].place == 0xa9a && fields.values[9].value == 573);
 
     /* Nobody who is not on the team, and nobody else under the same number. */
     static const int32_t others[] = {101, 102, 103, 104, 105, 107, 99, WIDE, INT32_MAX};

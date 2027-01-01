@@ -2,13 +2,22 @@
  * Asks a running host for its status and the managed team's roster, and prints
  * IDs and dates only. Usage: client /absolute/path/to/socket [fields]
  * With "fields" also the raw values that the Editor reads, as the app gets them: lines of
- * "player born position group place value", for read_fields.py in the isolated clone.
+ * "player born position group place value", for read_fields.py in the isolated clone. The
+ * identity is printed again at the end, as it is then. That the run ended says nothing about
+ * what came: read_fields.py counts.
  * Exit status: 0 allowed, 1 refused, 2 no connection.
  */
 #include "studio/shared/connection/client.h"
 
 #include <stdio.h>
 #include <string.h>
+
+static void print_identity(const char *when, const StudioReadonlyIdentity *identity)
+{
+    printf("%s organization %d team %d date %u generation %llx\n", when,
+           (int)identity->organization_id, (int)identity->team_id, (unsigned)identity->date,
+           (unsigned long long)identity->generation);
+}
 
 /* Every group of every player; false if anything is refused or the save changed. */
 static bool print_fields(char *path, const StudioReadonlyReply *roster)
@@ -38,8 +47,10 @@ static bool print_fields(char *path, const StudioReadonlyReply *roster)
                        (unsigned)fields.values[k].place, (int)fields.values[k].value);
         }
     plain.command = STUDIO_READONLY_STATUS;
-    return studio_client_ask(path, &plain, &reply) && reply.code == STUDIO_READONLY_OK &&
-           memcmp(&reply.identity, identity, sizeof *identity) == 0;
+    if (!studio_client_ask(path, &plain, &reply) || reply.code != STUDIO_READONLY_OK)
+        return false;
+    print_identity("end", &reply.identity);
+    return memcmp(&reply.identity, identity, sizeof *identity) == 0;
 }
 
 int main(int argc, char **argv)
@@ -51,6 +62,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s /absolute/path/to/socket [fields]\n", argv[0]);
         return 2;
     }
+    printf("protocol %d\n", STUDIO_READONLY_VERSION);
     if (!studio_client_ask(argv[1], &request, &reply)) {
         puts("no connection");
         return 2;
@@ -58,9 +70,7 @@ int main(int argc, char **argv)
     printf("status code %d\n", (int)reply.code);
     if (reply.code != STUDIO_READONLY_OK)
         return 1;
-    printf("organization %d team %d date %u generation %llx\n", (int)reply.identity.organization_id,
-           (int)reply.identity.team_id, (unsigned)reply.identity.date,
-           (unsigned long long)reply.identity.generation);
+    print_identity("start", &reply.identity);
     request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
         .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!studio_client_ask(argv[1], &request, &reply)) {

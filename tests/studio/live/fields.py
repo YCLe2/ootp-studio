@@ -1,9 +1,11 @@
 """Compares src/studio/editor/catalog/fields.csv with a real save. Isolated game only.
 
-usage: python3 -I fields.py COPY EXPORT_FOLDER [--write]
+usage: python3 -I fields.py COPY EXPORT_FOLDER [--record NAME]
 COPY is made by fields.c, EXPORT_FOLDER is the save's import_export/csv, exported by
-the game at the same point, with ratings shown from 20 to 80. --write stores the
-result in the catalog. Prints counts and ranges only, never a player's values.
+the game at the same point, with ratings shown from 20 to 80. --record adds the result
+to observations.csv under a new NAME, such as the save and the moment; what was seen
+before is never replaced. tests/studio/editor/catalog.py --write then judges each field
+by all of them. Prints counts and ranges only, never a player's values.
 
 What a result says, and the most a field may be called because of it:
   값 일치       every exported value equals the stored one                  확인
@@ -24,6 +26,7 @@ import sys
 
 RECORD = 0x1500
 CATALOG = pathlib.Path(__file__).resolve().parents[3] / "src/studio/editor/catalog/fields.csv"
+OBSERVATIONS = CATALOG.with_name("observations.csv")
 TYPES = {"u8": "<B", "s16": "<h", "s32": "<i"}
 # Players whose stored value is not the most common one, and players whose stored
 # value was seen before: without the second, nothing tests that it is always shown alike.
@@ -180,8 +183,20 @@ def compare(row, players, table):
     return result, sample, spread
 
 
+def record(path, name, rows):
+    """Adds one observation of every field; an earlier one of that name stays as it is."""
+    with open(path, encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file)
+        columns = reader.fieldnames
+        if not name.strip() or any(line["관찰"] == name for line in reader):
+            sys.exit(f"already recorded or no name: {name}")
+    with open(path, "a", encoding="utf-8", newline="") as file:
+        csv.DictWriter(file, columns, extrasaction="ignore", lineterminator="\n").writerows(
+            dict(row, 관찰=name) for row in rows)
+
+
 def main():
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) != 3 and (len(sys.argv) != 5 or sys.argv[3] != "--record"):
         sys.exit(__doc__)
     players, repeated = read_copy(sys.argv[1])
     print(f"복사한 기록 {len(players) + repeated}개, 번호 중복으로 뺀 기록 {repeated}개")
@@ -201,11 +216,8 @@ def main():
         print(row["분류"], row["필드"], row["위치"], row["확인 수준"], row["대조 결과"],
               row["표본"], sep="\t")
     print(dict(collections.Counter(row["확인 수준"] for row in rows)))
-    if sys.argv[3:] == ["--write"]:
-        with open(CATALOG, "w", encoding="utf-8", newline="") as file:
-            writer = csv.DictWriter(file, rows[0], lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(rows)
+    if sys.argv[3:]:
+        record(OBSERVATIONS, sys.argv[4], rows)
 
 
 if __name__ == "__main__":
