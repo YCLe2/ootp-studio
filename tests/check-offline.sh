@@ -39,6 +39,7 @@ python3 -I tests/studio/editor/compare.py
 python3 -I tests/studio/editor/change.py
 python3 -I tests/studio/editor/backup.py
 python3 -I tests/studio/live/temp_folder.py
+tests/live/check-box.sh
 tests/studio/integration/attach.sh
 tests/run-regressions.sh
 python3 tests/live/check-events.py

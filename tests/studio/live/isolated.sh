@@ -4,8 +4,13 @@
 #   isolated.sh setup <work>   clones the game (tests/live/isolate.sh) and builds the host
 #   isolated.sh start <work>   starts the clone in the background and prints its PID;
 #                              OOTP_TEST_PROGRESS=1 adds the recorder progress.c
-# Stop it with "kill <PID>", never with the game's own Quit: on its way out the game empties
-# its "$temp" folder, which in the clone turned out to be the game's folder (2027-01-01).
+#   isolated.sh finish <work> [save.lg ...]
+#                              after the game has ended: how it ended, whether the game's files changed
+#                              and whether each save is as it was. Name the saves the test saved on purpose.
+#                              No new start before. What fails here once is never started again.
+# Stop it with "kill <PID>" when no save is being written. The game's own Quit empties its temp
+# folder, which in an old clone was the game's folder (plan/02-pipeline/isolation.txt). The
+# clone is now made so that it cannot be, but that was not tried with the real game yet.
 # Advancing days can earn achievements, and the game sends those to the Steam account that
 # is signed in on this Mac. Ask before a test that plays days.
 # On top of isolate.sh the internet is refused. Only this Mac's own addresses and
@@ -14,7 +19,7 @@
 # before and after a test. The user's saves are never copied; make test saves inside
 # the clone. Keep <work> short: a socket path has at most 103 bytes.
 set -euo pipefail
-command=${1:?setup or start}
+command=${1:?setup, start or finish}
 work=$(cd "${2:?work folder}" && pwd -P)
 cd "$(dirname "$0")/../../.."
 . tests/live/isolate.sh
@@ -41,18 +46,46 @@ setup)
         -dynamiclib tests/studio/live/fields.c -o "$work/fields.dylib"
     clang -arch x86_64 -std=c11 -Wall -Wextra -Werror -pedantic \
         -dynamiclib tests/studio/live/progress.c -o "$work/progress.dylib"
-    touch "$work/ready"
+    echo "$work/host.dylib:$work/load.dylib:$work/fields.dylib" > "$work/ready" # what start puts into the game
     ;;
 start)
     [[ -f $work/ready ]] || { echo "run setup first" >&2; exit 1; }
-    ISO_HOME=$work/home
+    [[ ! -e $work/guard/started ]] || { echo "the last game was not finished: isolated.sh finish $work" >&2; exit 1; }
+    python3 -I tests/live/box.py check "$work"
+    python3 -I tests/live/box.py saves "$work"
+    python3 -I tests/live/box.py record "$work" "$HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
+    rm -f "$work/guard/ended"; touch "$work/guard/started"
+    ISO_HOME=$work/home; libraries=$(cat "$work/ready")
+    libraries=$libraries${OOTP_TEST_PROGRESS:+:$work/progress.dylib}
     cd "$ISO_HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
+    (
     box_exec "$work" SteamAppId=4045750 SteamGameId=4045750 OOTP_STUDIO_SOCKET="$socket" \
         OOTP_TEST_LOAD="$work/load" \
-        DYLD_INSERT_LIBRARIES="$work/host.dylib:$work/load.dylib:$work/fields.dylib${OOTP_TEST_PROGRESS:+:$work/progress.dylib}" \
+        ${libraries:+DYLD_INSERT_LIBRARIES="$libraries"} \
         "$ISO_HOME/Library/Application Support/OOTP27 Editor/game/OOTP Baseball 27.app/Contents/MacOS/OOTP Baseball 27" \
         >> "$work/game.log" 2>&1 < /dev/null &
-    echo $!
+    game=$!; echo $game > "$work/guard/started"
+    code=0; wait $game || code=$?
+    echo $code > "$work/guard/ended"
+    ) > /dev/null 2>&1 &
+    until [[ -s $work/guard/started ]]; do sleep 0.05; done
+    cat "$work/guard/started"
+    ;;
+finish)
+    [[ -s $work/guard/started ]] || { echo "no game was started" >&2; exit 1; }
+    if kill -0 "$(cat "$work/guard/started")" 2>/dev/null; then echo "the game is still running" >&2; exit 1; fi
+    [[ ! -e $work/guard/rejected ]] || { echo "this clone was rejected before" >&2; exit 1; }
+    bad=0
+    case $(cat "$work/guard/ended" 2>/dev/null) in
+        0) echo "ended by itself" ;;
+        143) echo "stopped with kill" ;;
+        "") echo "it is not known how the game ended"; bad=1 ;;
+        *) echo "ended abnormally: $(cat "$work/guard/ended")"; bad=1 ;;
+    esac
+    python3 -I tests/live/box.py compare "$work" "${@:3}" || bad=1
+    ((bad == 0)) || { python3 -I tests/live/box.py reject "$work"; echo "do not use this clone again" >&2; exit 1; }
+    rm "$work/guard/started" "$work/guard/ended"
+    echo "nothing else changed"
     ;;
 *)
     echo "unknown command $command" >&2; exit 2
