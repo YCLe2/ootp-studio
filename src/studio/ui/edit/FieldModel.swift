@@ -55,9 +55,8 @@ final class FieldModel: GameModel {
             query.basis = reading.player == nil ? nil : reading.save?.identity
             if values != reading.values { values = reading.values }
             refusal = reading.refusal
-            if let change = reading.change {
+            if let change = reading.save.flatMap({ arrive($0.identity) }) ?? reading.change {
                 notice = Messages.notice(change)
-                if change == .save || change == .team { search = "" }
             }
         }
     }

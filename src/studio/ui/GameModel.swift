@@ -20,6 +20,10 @@ class GameModel: ObservableObject {
     @Published private(set) var lastRead: Date?
     @Published var search = ""
 
+    /// Where the search was typed and the choices were made, also if no player was chosen.
+    /// Kept while nothing can be read and while the screen is closed.
+    private var seen: SaveIdentity?
+
     private var number: UInt64 = 0
     private var startedAt: TimeInterval?
     private var timer: AnyCancellable?
@@ -52,6 +56,17 @@ class GameModel: ObservableObject {
         }
         lastRead = Date()
         return true
+    }
+
+    /// For every roster that was read. Another save or club than the last one seen takes the
+    /// search along, whether or not a player was chosen in it. Another day does not.
+    func arrive(_ identity: SaveIdentity) -> ReadChange? {
+        defer { seen = identity }
+        guard let seen else { return nil }
+        let change: ReadChange? = seen.generation != identity.generation ? .save
+            : seen.teamID != identity.teamID ? .team : nil
+        if change != nil { search = "" }
+        return change
     }
 
     /// The question is another one now.

@@ -63,6 +63,8 @@ final class CompareModel: GameModel {
                 query.players = reading.players
                 activeSlot = reading.players.firstIndex { $0 == nil } ?? activeSlot
             }
+            let moved = reading.save.flatMap { arrive($0.identity) }
+            if moved != nil { query.leagueID = 0 } // of the other save
             query.basis = query.players.contains { $0 != nil } ? reading.save?.identity : nil
             var leagueLost: StatKind?
             if let comparison = reading.comparison, query.leagueID != 0,
@@ -76,9 +78,8 @@ final class CompareModel: GameModel {
                 targetText = "" // in the other unit
             }
             statsRefusal = reading.statsRefusal
-            if let change = reading.change {
+            if let change = moved ?? reading.change {
                 notice = Messages.notice(change)
-                if change == .save || change == .team { search = "" }
             } else if let leagueLost {
                 notice = Messages.leagueLost(leagueLost)
             }

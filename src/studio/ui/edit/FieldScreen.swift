@@ -166,7 +166,7 @@ struct FieldDetail: View {
             Text("이 조건에 맞는 항목이 없습니다.").foregroundStyle(.secondary).frame(maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                line("항목", "구분", "내부 원값", "20~80 환산", isHidden: false)
+                line("항목", "구분", "내부 원값", "환산(참고)", isHidden: false)
                     .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.vertical, 5)
                 Divider()
@@ -198,7 +198,7 @@ struct FieldDetail: View {
                 .frame(width: Column.kind, alignment: .leading)
             Text(raw).frame(width: 80, alignment: .trailing)
             Text(shown).foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
-                .help("내부 원값을 게임의 식으로 20~80 척도로 바꾼 값입니다. 식이 없는 항목은 비워 둡니다.")
+                .help("내부 원값을 20~80 척도로 바꾼 참고값입니다. 리그 상대평가와 스카우팅 설정은 반영하지 않습니다. 식이 없거나 확인되지 않은 항목은 비워 둡니다.")
             Spacer(minLength: 0)
         }
         .lineLimit(1).monospacedDigit()
@@ -210,7 +210,7 @@ struct FieldDetail: View {
             if model.unreadCount > 0 {
                 Text("이 분류의 \(model.unreadCount)개 항목은 뜻을 확정하지 못해 읽지 않습니다.\(model.leavesOutPotential ? " 잠재 능력치도 여기에 들어갑니다." : "")")
             }
-            Text("환산값은 참고용입니다. 게임 화면은 스카우트 평가와 설정한 척도를 반영하므로 다를 수 있습니다.")
+            Text("환산값은 참고용입니다. 게임 화면은 리그 상대평가, 스카우팅과 척도 설정에 따라 다르게 나올 수 있습니다.")
             Text("게임이 진행 중이면 서로 다른 시점의 값이 섞일 수 있습니다. 날짜 진행이 끝난 뒤 확인하세요.")
         }
         .font(.caption).foregroundStyle(.secondary)

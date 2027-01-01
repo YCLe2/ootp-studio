@@ -894,6 +894,62 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     check(!other.rows.contains { $0.id == .speed })
 }
 
+/// A search that was typed in another save or club goes, also when nobody was chosen there.
+@MainActor func testSearchAfterChange() {
+    let moves: [(ReadChange?, UInt64, Int32, UInt32)] = [
+        (.save, 8, 18, 20310714), (.team, 7, 19, 20310714), (.save, 8, 19, 20310715),
+        (nil, 7, 18, 20310715), (nil, 7, 18, 20310714)]
+    for (change, generation, team, day) in moves {
+        for path in 0..<5 {
+            for isCompare in [true, false] {
+                let model: GameModel = isCompare ? open() : openFields()
+                model.search = "김"
+                let chosen = path == 4 // one player, which for a comparison is none yet
+                if chosen {
+                    let player = model.roster!.players.first { $0.id == Int32(REGULAR) }!
+                    (model as? CompareModel)?.choose(player)
+                    (model as? FieldModel)?.choose(player)
+                    settle(model)
+                }
+                switch path {
+                case 1: // the game does not answer for a moment in between
+                    game_set_codes(Int32(STUDIO_READONLY_PROVIDER_ERROR.rawValue), 1, 1)
+                    model.refresh()
+                    settle(model)
+                    check(model.search == "김" && model.roster == nil)
+                    game_set_codes(1, 1, 1)
+                case 2: model.stop() // another screen is open meanwhile
+                case 3: // seen by a question that was replaced before its answer
+                    game_hold(true)
+                    model.refresh()
+                    spin(0.05)
+                    model.askAgain()
+                default: break
+                }
+                game_set_identity(generation, team, day)
+                if path == 2 { model.start() } else { model.refresh() }
+                game_hold(false)
+                settle(model)
+                let what = "\(String(describing: change)) \(path) \(isCompare)"
+                check(model.save?.identity.generation == generation && model.link == .connected, what)
+                check(model.search == (change == nil ? "김" : ""), what)
+                if change != nil {
+                    check(model.notice == Messages.notice(change!), what)
+                    check(model.found.count == model.roster!.players.count, what)
+                    check((model as? FieldModel)?.query.player == nil, what)
+                    check((model as? CompareModel)?.query.players.allSatisfy { $0 == nil } != false, what)
+                }
+                // Said once. What is typed from now on belongs to this save.
+                model.search = "박"
+                model.refresh()
+                settle(model)
+                check(model.search == "박", what)
+                model.stop()
+            }
+        }
+    }
+}
+
 /// Nothing stays on screen that nobody can vouch for.
 @MainActor func testFieldsInvalidation() {
     func expectNone(_ model: FieldModel, line: Int = #line) {
@@ -1270,6 +1326,7 @@ MainActor.assumeIsolated {
     testLifecycle()
     testFieldList()
     testFields()
+    testSearchAfterChange()
     testFieldsInvalidation()
     testFieldsLifecycle()
     testFieldWindows()
