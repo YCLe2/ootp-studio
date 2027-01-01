@@ -21,6 +21,12 @@ typedef struct {
     const char *league_name;
 } StudioUILine;
 
+typedef struct {
+    uint32_t place;
+    int32_t value;
+} StudioUIField;
+
+StudioUIField studio_ui_field(const StudioReadonlyFields *fields, uint32_t i);
 StudioUIPlayer studio_ui_player(const StudioTeamView *view, uint32_t i);
 StudioUILine studio_ui_line(const StudioStatsView *view, uint32_t i);
 int32_t studio_ui_position(const StudioStatsView *view, uint32_t player);

@@ -23,7 +23,7 @@ func check(_ condition: @autoclosure () -> Bool, _ what: String = "", line: Int 
     }
 }
 
-@MainActor func settle(_ model: CompareModel, line: Int = #line) {
+@MainActor func settle(_ model: GameModel, line: Int = #line) {
     wait(line: line) { !model.isReading }
 }
 
@@ -389,7 +389,7 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
 }
 
 @MainActor func testInvalidation() {
-    let changes: [(Reading.Change, () -> Void)] = [
+    let changes: [(ReadChange, () -> Void)] = [
         (.save, { game_set_identity(8, 18, 20310714) }),
         (.team, { game_set_identity(7, 19, 20310714) })]
     for (change, make) in changes {
@@ -690,7 +690,7 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 960, height: 600),
                             styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: StudioWindow(model: model, editor: editor, navigation: navigation))
+    window.contentView = NSHostingView(rootView: StudioWindow(model: model, fields: noFields(), editor: editor, navigation: navigation))
     window.orderFront(nil)
     spin(0.4)
     check(game_requests() == 0 && model.link == .connecting, "the editor first: \(game_requests()) requests")
@@ -776,6 +776,302 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     window.close()
 }
 
+// MARK: Real players, read only
+
+@MainActor func noFields() -> FieldModel {
+    FieldModel(reader: FieldReader(ask: game_ask, fields: game_ask_fields, user: nil),
+               catalog: FieldCatalog(at: catalogURL))
+}
+
+@MainActor func openFields() -> FieldModel {
+    game_reset()
+    let model = noFields()
+    model.refresh()
+    settle(model)
+    check(model.link == .connected && model.roster != nil && model.rows.isEmpty && game_field_requests() == 0)
+    return model
+}
+
+@MainActor func choose(_ model: FieldModel, _ id: Int) {
+    model.choose(model.roster!.players.first { $0.id == Int32(id) }!)
+    settle(model)
+}
+
+/// The host's list is the catalog's confirmed fields, and the formulas are the game's.
+@MainActor func testFieldList() {
+    let catalog = FieldCatalog(at: catalogURL)!
+    let text = try! String(contentsOf: catalogURL, encoding: .utf8)
+    let lines = FieldCatalog.cells(text)!
+    let type = lines[0].firstIndex(of: "자료형")!
+    let sizes = Dictionary(uniqueKeysWithValues: lines.dropFirst().map { (Int($0[4].dropFirst(2), radix: 16)!, $0[type]) })
+    for tab in FieldTab.readable {
+        var count: UInt32 = 0
+        let list = studio_readonly_fields(tab.group!, &count)!
+        let sent = (0..<Int(count)).map { list[$0] }
+        let wanted = catalog.fields.filter { FieldTab.of($0.id.group) == tab && $0.isConfirmed }
+        check(Set(sent.map { Int($0.place) }) == Set(wanted.map(\.place)) && sent.count == wanted.count, tab.rawValue)
+        check(sent.allSatisfy { sizes[Int($0.place)] == ($0.size == 1 ? "u8" : "s16") }, tab.rawValue)
+        check(wanted.allSatisfy { $0.isNamed && !$0.id.group.contains("잠재") }, tab.rawValue)
+    }
+    check(FieldTab.contract.group == nil && FieldTab.other.group == nil)
+    let places = Dictionary(uniqueKeysWithValues: catalog.fields.map { ($0.id, $0) })
+    check(places[.speed]!.formula == .general && places[.workEthic]!.formula == nil)
+    check(places[FieldID(group: "타격", name: "삼진 회피")]!.formula == .ability)
+    check(places[FieldID(group: "타격", name: "파워")]!.formula == nil) // the formula is known not to fit
+    // By the same rules as tests/studio/live/fields.py, which met the game's own values.
+    let expected = ProcessInfo.processInfo.environment["OOTP_TEST_SHOWN"]!.split(separator: ",").map { Int($0)! }
+    check(expected.count == 1302)
+    for raw in 0...650 {
+        check(ShownFormula.general.shown(raw) == expected[raw], "general \(raw)")
+        check(ShownFormula.ability.shown(raw) == expected[651 + raw], "ability \(raw)")
+    }
+    let line = text.split(whereSeparator: \.isNewline).map(String.init)
+    let speed = line.first { $0.hasPrefix("주루,스피드,") }!
+    for bad in ["c2e", "0x", "0xzz"] {
+        check(FieldCatalog(csv: line[0] + "\n" + speed.replacingOccurrences(of: "0xc2e", with: bad)) == nil, bad)
+    }
+    check(FieldCatalog(csv: [line[0], speed, speed.replacingOccurrences(of: "스피드", with: "다른")]
+        .joined(separator: "\n")) == nil, "two fields in one place")
+}
+
+@MainActor func testFields() {
+    let model = openFields()
+    choose(model, REGULAR)
+    check(model.values?.position == 6 && model.age == 31 && model.refusal == nil)
+    check(model.rows.map(\.id.name).prefix(4) == ["스피드", "도루 능력", "도루 시도율", "주루"])
+    check(model.rows.count == 10 && model.unreadCount == 5)
+    for (i, row) in model.rows.enumerated() where i < 4 {
+        check(row.raw == Int(game_field(Int32(REGULAR), 1, UInt32(i))))
+        check(row.shown == ShownFormula.general.shown(row.raw))
+    }
+    check(model.rows.first { $0.id == .workEthic }!.shown == nil)
+    model.visibility = .hidden
+    check(model.rows.count == 6 && model.rows.allSatisfy(\.field.isHidden))
+    model.visibility = .open
+    check(model.rows.count == 4)
+    model.visibility = .all
+
+    // One player and one tab at a time; choosing what is chosen asks nothing.
+    let before = game_field_requests()
+    model.setTab(.fielding)
+    check(model.values == nil && model.rows.isEmpty) // never the last tab's under this name
+    settle(model)
+    check(model.rows.count == 19 && game_field_requests() == before + 1)
+    model.setTab(.fielding)
+    model.setTab(.contract)
+    choose(model, REGULAR)
+    check(game_field_requests() == before + 1 && model.query.tab == .fielding)
+    model.search = "박하람"
+    model.chooseFirst()
+    check(model.values == nil)
+    settle(model)
+    check(model.query.player?.id == Int32(STARTER) && model.values?.player.id == Int32(STARTER))
+    model.search = ""
+    model.step(-1)
+    settle(model)
+    check(model.query.player?.id == Int32(LONG_NAME))
+
+    // A value that changes in the game is shown with the next reading.
+    let raw = model.rows[0].raw
+    game_raise_fields(3)
+    model.refresh()
+    settle(model)
+    check(model.rows[0].raw == raw + 3)
+    check(!game_was_asked_on_main_thread())
+
+    // What the catalog no longer calls confirmed is not shown, whatever the host sends.
+    let text = try! String(contentsOf: catalogURL, encoding: .utf8)
+    let line = text.split(whereSeparator: \.isNewline).first { $0.hasPrefix("주루,스피드,") }!
+    let doubted = FieldCatalog(csv: text.replacingOccurrences(
+        of: line, with: line.replacingOccurrences(of: ",확인,", with: ",추정,")))!
+    game_reset()
+    let other = FieldModel(reader: FieldReader(ask: game_ask, fields: game_ask_fields, user: nil),
+                           catalog: doubted)
+    other.refresh()
+    settle(other)
+    choose(other, REGULAR)
+    check(other.values?.values.count == 10 && other.rows.count == 9 && other.unreadCount == 6)
+    check(!other.rows.contains { $0.id == .speed })
+}
+
+/// Nothing stays on screen that nobody can vouch for.
+@MainActor func testFieldsInvalidation() {
+    func expectNone(_ model: FieldModel, line: Int = #line) {
+        check(model.values == nil && model.rows.isEmpty, "old values are left", line: line)
+    }
+    for (number, change) in ([
+        { game_set_identity(8, 18, 20310714) }, { game_set_identity(7, 19, 20310714) },
+        { game_remove(Int32(REGULAR)) }, { game_set_birth_date(Int32(REGULAR), 20050505) }
+    ] as [() -> Void]).enumerated() {
+        let model = openFields()
+        choose(model, REGULAR)
+        model.search = "김"
+        change()
+        model.refresh()
+        settle(model)
+        expectNone(model)
+        check(model.query.player == nil && model.query.basis == nil && model.link == .connected)
+        check(model.notice == Messages.notice([.save, .team, .players, .players][number]))
+        check(model.search == (number < 2 ? "" : "김"))
+    }
+    // A new day keeps the player and reads the values again.
+    var model = openFields()
+    choose(model, REGULAR)
+    game_raise_fields(5)
+    game_set_identity(7, 18, 20310715)
+    model.refresh()
+    settle(model)
+    check(model.notice == Messages.notice(.date) && model.values?.identity.date == 20310715)
+    check(model.rows[0].raw == Int(game_field(Int32(REGULAR), 1, 0)) + 5)
+
+    for (code, passes) in [(STUDIO_READONLY_DENIED, false), (STUDIO_READONLY_BAD_VERSION, false),
+                           (STUDIO_READONLY_PROVIDER_ERROR, true)] {
+        model = openFields()
+        choose(model, REGULAR)
+        game_set_codes(Int32(code.rawValue), 1, 1)
+        model.refresh()
+        settle(model)
+        expectNone(model)
+        check(model.link == .refused(code) && model.roster == nil && model.save == nil)
+        check((model.query.player != nil) == passes)
+        game_set_codes(1, 1, 1)
+        model.refresh()
+        settle(model)
+        check((model.values != nil) == passes)
+    }
+    // Only the fields are refused: the list stays, the values go and come back.
+    for code in [STUDIO_READONLY_DENIED, STUDIO_READONLY_STALE, STUDIO_READONLY_NOT_ON_TEAM] {
+        model = openFields()
+        choose(model, REGULAR)
+        game_set_fields_code(Int32(code.rawValue))
+        model.refresh()
+        settle(model)
+        expectNone(model)
+        check(model.refusal == .refused(code) && model.roster != nil)
+        game_set_fields_code(1)
+        model.refresh()
+        settle(model)
+        check(model.refusal == nil && model.rows.count == 10)
+    }
+    model = openFields()
+    choose(model, REGULAR)
+    game_duplicate(Int32(REGULAR), true)
+    model.refresh()
+    settle(model)
+    expectNone(model)
+    check(model.link == .unreliable)
+    model = openFields()
+    choose(model, REGULAR)
+    game_disconnect(true)
+    model.refresh()
+    settle(model)
+    expectNone(model)
+    check(model.link == .disconnected && model.save == nil && model.query.player == nil)
+
+    // An answer for the player chosen before, or one that is too late, is never shown.
+    model = openFields()
+    game_hold_fields(true)
+    model.choose(model.roster!.players.first { $0.id == Int32(REGULAR) }!)
+    spin(0.1)
+    model.choose(model.roster!.players.first { $0.id == Int32(BENCH) }!)
+    var seen: [Int32] = []
+    let watch = model.$values.sink { if let id = $0?.player.id { seen.append(id) } }
+    game_hold_fields(false)
+    wait { model.values != nil }
+    check(seen == [Int32(BENCH)], "\(seen)")
+    model.patience = 0.1
+    game_hold_fields(true)
+    model.refresh()
+    spin(0.2)
+    model.tick()
+    expectNone(model)
+    check(model.link == .waiting)
+    seen = []
+    game_raise_fields(9)
+    model.patience = 3
+    game_hold_fields(false)
+    wait { model.values != nil }
+    settle(model)
+    check(seen.allSatisfy { $0 == Int32(BENCH) } && model.link == .connected)
+    watch.cancel()
+}
+
+/// Each screen asks for its own things, and only while it is open.
+@MainActor func testFieldsLifecycle() {
+    game_reset()
+    let compare = CompareModel(reader: GameReader(ask: game_ask, user: nil))
+    let model = noFields()
+    compare.interval = 0.05
+    model.interval = 0.05
+    let navigation = Navigation()
+    let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 960, height: 600),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: StudioWindow(
+        model: compare, fields: model, editor: openEditor(), navigation: navigation))
+    window.orderFront(nil)
+    wait { compare.link == .connected }
+    compare.choose(player(compare, REGULAR))
+    compare.choose(player(compare, BENCH))
+    wait { compare.comparison != nil }
+    spin(0.3)
+    check(game_field_requests() == 0 && model.link == .connecting, "the comparison asked for fields")
+    navigation.screen = .readFields
+    wait { model.link == .connected }
+    choose(model, REGULAR)
+    wait { model.values != nil }
+    check(compare.save == nil && compare.comparison == nil && compare.link == .connecting)
+    for _ in 0..<5 {
+        navigation.screen = .comparePlayers
+        spin(0.05)
+        navigation.screen = .readFields
+        spin(0.05)
+    }
+    wait { model.values != nil } // the choice was kept and checked again
+    game_hold_fields(true)
+    spin(0.2)
+    navigation.screen = .editPlayer
+    spin(0.1)
+    game_hold_fields(false)
+    wait { !model.isReading && !compare.isReading }
+    let before = game_requests()
+    spin(0.4)
+    check(game_requests() == before, "the mock editor asks the game")
+    check(model.values == nil && model.save == nil && model.roster == nil && model.link == .connecting)
+    game_set_identity(8, 18, 20310714)
+    navigation.screen = .readFields
+    wait { model.link == .connected }
+    check(model.values == nil && model.query.player == nil && model.notice == Messages.notice(.save))
+    window.close()
+    model.stop()
+}
+
+@MainActor func testFieldWindows() {
+    let other = open()
+    let model = openFields()
+    show(other, "fields-start", width: 1180, height: 780, fields: model)
+    choose(model, REGULAR)
+    show(other, "fields-running", width: 1180, height: 780, fields: model)
+    show(other, "fields-dark", width: 1180, height: 780, dark: true, fields: model)
+    choose(model, LONG_NAME)
+    model.setTab(.fielding)
+    settle(model)
+    show(other, "fields-smallest", width: 960, height: 600, fields: model)
+    game_set_fields_code(Int32(STUDIO_READONLY_PROVIDER_ERROR.rawValue))
+    model.refresh()
+    settle(model)
+    show(other, "fields-refused", width: 1180, height: 780, fields: model)
+    game_set_fields_code(1)
+    game_set_identity(9, 18, 20310714)
+    model.refresh()
+    settle(model)
+    show(other, "fields-save-changed", width: 1180, height: 780, fields: model)
+    game_disconnect(true)
+    model.refresh()
+    settle(model)
+    show(other, "fields-disconnected", width: 960, height: 600, fields: model)
+}
+
 // MARK: Windows
 
 let pictures = CommandLine.arguments.dropFirst().first
@@ -787,15 +1083,17 @@ final class TestWindow: NSWindow {
 
 /// Lays the window out at a size, checks that it fits, and draws it.
 @MainActor func show(_ model: CompareModel, _ name: String, width: CGFloat, height: CGFloat,
-                     dark: Bool = false, editor: EditModel? = nil) {
+                     dark: Bool = false, editor: EditModel? = nil, fields: FieldModel? = nil) {
     let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let navigation = Navigation()
     if editor != nil { navigation.screen = .editPlayer }
+    if fields != nil { navigation.screen = .readFields }
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     let host = NSHostingView(rootView: StudioWindow(
-        model: model, editor: editor ?? MockPlayers.model(catalog: nil), navigation: navigation))
+        model: model, fields: fields ?? noFields(), editor: editor ?? MockPlayers.model(catalog: nil),
+        navigation: navigation))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     spin(0.2) // The tool bar comes only now and makes the window taller.
@@ -832,6 +1130,7 @@ final class TestWindow: NSWindow {
     window.contentView = nil
     window.close()
     spin(0.05)
+    if let fields { fields.stop(); fields.start(); wait { !fields.isReading } }
     model.stop() // as its screen has gone, and on again for the next picture
     model.start()
     settle(model)
@@ -872,7 +1171,7 @@ final class TestWindow: NSWindow {
     let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 1180, height: 780),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: StudioWindow(model: open(), editor: editor, navigation: navigation))
+    let host = NSHostingView(rootView: StudioWindow(model: open(), fields: noFields(), editor: editor, navigation: navigation))
     window.contentView = host
     window.orderFront(nil)
     spin(0.3)
@@ -969,6 +1268,11 @@ MainActor.assumeIsolated {
     testEntries()
     testUndoing()
     testLifecycle()
+    testFieldList()
+    testFields()
+    testFieldsInvalidation()
+    testFieldsLifecycle()
+    testFieldWindows()
     testWindows()
     testEditorWindows()
     testKeys()

@@ -17,4 +17,15 @@ swiftc -swift-version 5 -warnings-as-errors -target "$(uname -m)-apple-macosx14.
     "${studio_swift[@]}" tests/studio/ui/main.swift "$tmp"/*.o -o "$tmp/ui"
 wait $app
 cmp src/studio/editor/catalog/fields.csv "$tmp/OOTP Studio.app/Contents/Resources/fields.csv"
+# The Assistant has no way to a player's hidden values.
+if grep -rnE 'studio_ui_field|FieldReader|FieldModel|client_fields|READONLY_FIELDS' \
+    src/studio/assistant src/studio/ui/compare; then
+    echo "studio ui: the Assistant uses the Editor's fields" >&2
+    exit 1
+fi
+OOTP_TEST_SHOWN=$(python3 -I -c '
+import runpy
+fields = runpy.run_path("tests/studio/live/fields.py")
+print(*[fields[name](raw) for name in ("shown_general", "shown_ability") for raw in range(651)], sep=",")')
+export OOTP_TEST_SHOWN
 "$tmp/ui" "$@"

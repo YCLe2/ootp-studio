@@ -26,11 +26,14 @@
  *     ROSTER  identity, limit:u32
  *     STATS   identity, seasons_back:u32 count:u32 player_id:u32[2]; the second
  *             ID is zero if the count is 1
+ *     FIELDS  identity, player_id:u32 birth_date:u32 group:u32
  *   response  "OSRP" version:u16 command:u16 code:u16 flags:u16 length:u32
  *     STATUS  identity, team_name:64 league_name:64
  *     ROSTER  identity, count:u32, count * row
  *     STATS   identity, league_id:u32 current_season:u32 season:u32 players:u32
  *             lines:u32, players * player, lines * line
+ *     FIELDS  identity, player_id:u32 birth_date:u32 position:u32 group:u32 count:u32,
+ *             count * (place:u32 value:i32)
  *   row       player_id:u32 birth_date:u32 name:64 original_name:64, both UTF-8
  *             padded with at least one zero
  *   player    player_id:u32 birth_date:u32 position:u32, in the order asked
@@ -43,9 +46,14 @@
  * sometimes more, without adding them up: see players/compare.h. Lines of a league
  * that is not supported are not sent. One line per player, kind and league says that
  * they exist, so that they are not taken for an empty record.
+ *
+ * FIELDS is for the Editor alone. It sends raw values, some of which the game never
+ * shows, of one player and one group. What may be sent is the fixed list in readonly.c;
+ * a client cannot name a place in memory. The Assistant must not use these values, so
+ * they have a client call and a type of their own and never come in a StudioReadonlyReply.
  */
 enum {
-    STUDIO_READONLY_VERSION = 4, /* 1 had no names, 2 no stats, 3 no team name */
+    STUDIO_READONLY_VERSION = 5, /* 1 had no names, 2 no stats, 3 no team name, 4 no fields */
     STUDIO_READONLY_MAX_ROWS = 256,
     STUDIO_READONLY_NAME_SIZE = 64,
     STUDIO_READONLY_ROW_SIZE = 8 + 2 * STUDIO_READONLY_NAME_SIZE,
@@ -55,13 +63,15 @@ enum {
     STUDIO_READONLY_MAX_STATS_PLAYERS = 2,
     STUDIO_READONLY_MAX_STATS_LINES = 32, /* Of one request; more is refused. */
     STUDIO_READONLY_MAX_COUNTS = 12,
+    STUDIO_READONLY_MAX_FIELDS = 24, /* Of one group. */
     STUDIO_READONLY_MAX_RESPONSE = 16 + 24 + STUDIO_READONLY_ROW_SIZE * STUDIO_READONLY_MAX_ROWS
 };
 
 typedef enum {
     STUDIO_READONLY_STATUS = 1,
     STUDIO_READONLY_ROSTER = 2,
-    STUDIO_READONLY_STATS = 3
+    STUDIO_READONLY_STATS = 3,
+    STUDIO_READONLY_FIELDS = 4
 } StudioReadonlyCommand;
 
 /* Zero is never sent, so a zeroed reply is not a success. */
@@ -79,7 +89,8 @@ typedef enum {
     STUDIO_READONLY_PROVIDER_ERROR,
     STUDIO_READONLY_SCAN_LIMIT,
     STUDIO_READONLY_BAD_PLAYERS, /* Season, count or IDs that cannot be asked for. */
-    STUDIO_READONLY_NOT_ON_TEAM, /* A player who is not on the managed team. */
+    STUDIO_READONLY_NOT_ON_TEAM, /* A player who is not on the managed team, or for
+                                  * FIELDS not the one born on that day. */
     STUDIO_READONLY_TOO_MANY_LINES
 } StudioReadonlyCode;
 
@@ -175,6 +186,43 @@ typedef struct {
 } StudioReadonlyStatsQuery;
 
 typedef enum {
+    STUDIO_READONLY_RUNNING = 1, /* and personality */
+    STUDIO_READONLY_HITTING = 2,
+    STUDIO_READONLY_THROWING = 3,
+    STUDIO_READONLY_FIELDING = 4
+} StudioReadonlyGroup;
+
+/* A field that may be sent: its place in the game's player record, as in
+ * src/studio/editor/catalog/fields.csv, and its size. One byte is unsigned, two are
+ * signed. */
+typedef struct {
+    uint16_t place;
+    uint16_t size;
+} StudioReadonlyField;
+
+/* All fields of a group, which is what one answer has. NULL for no such group. */
+const StudioReadonlyField *studio_readonly_fields(uint32_t group, uint32_t *count);
+
+typedef struct {
+    int32_t player_id;
+    uint32_t birth_date; /* As the client knows it: an ID can become someone else's. */
+    uint32_t group;
+} StudioReadonlyFieldsQuery;
+
+/* Only 4-byte fields, so two zeroed first can be compared as memory. */
+typedef struct {
+    int32_t player_id;
+    uint32_t birth_date;
+    int32_t position; /* 1 pitcher, as in the stats. */
+    uint32_t group;
+    uint32_t count;
+    struct {
+        uint32_t place;
+        int32_t value; /* As stored. Never on the scale of the game's screens. */
+    } values[STUDIO_READONLY_MAX_FIELDS]; /* In the order of the list. */
+} StudioReadonlyFields;
+
+typedef enum {
     STUDIO_READONLY_NEXT_ERROR = 0,
     STUDIO_READONLY_NEXT_PLAYER,
     STUDIO_READONLY_NEXT_END
@@ -192,6 +240,10 @@ typedef struct {
     StudioReadonlyCode (*read_stats)(void *user, int32_t team_id,
                                      const StudioReadonlyStatsQuery *query,
                                      StudioReadonlyStats *out);
+    /* The same for the fields of one player. NULL: every such request is denied. */
+    StudioReadonlyCode (*read_fields)(void *user, int32_t team_id,
+                                      const StudioReadonlyFieldsQuery *query,
+                                      StudioReadonlyFields *out);
 } StudioReadonlyProvider;
 
 /* Caller-owned storage; treat as private. There is nothing to release. */
@@ -200,7 +252,7 @@ typedef struct {
 } StudioReadonlyEngine;
 
 /* Copies the provider without calling it. False if a callback other than read_stats
- * is missing. */
+ * and read_fields is missing. */
 bool studio_readonly_start(StudioReadonlyEngine *engine,
                            const StudioReadonlyProvider *provider);
 
@@ -240,7 +292,7 @@ typedef struct {
     StudioReadonlyStats stats;
 } StudioReadonlyReply;
 
-/* Client half: send, then receive once with the same request. Receive returns
+/* Client half, for all but FIELDS: send, then receive once with the same request. Receive returns
  * false and a zeroed reply on disconnect or a malformed response, or, without
  * reading, if the request command is not recognized. */
 bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request);
@@ -250,5 +302,12 @@ bool studio_readonly_client_receive(int fd, const StudioReadonlyRequest *request
  * timeout starts again with every piece that arrives. Zero: no such limit. */
 bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *request,
                                        StudioReadonlyReply *reply, uint64_t deadline);
+
+/* Client half for FIELDS: sends and receives. False without a valid answer to exactly
+ * this request. The code says whether there are values; without them out is zeroed. */
+bool studio_readonly_client_fields(int fd, const StudioReadonlyIdentity *identity,
+                                   const StudioReadonlyFieldsQuery *query,
+                                   StudioReadonlyCode *code, StudioReadonlyFields *out,
+                                   uint64_t deadline);
 
 #endif

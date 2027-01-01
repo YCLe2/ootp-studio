@@ -107,8 +107,7 @@ final class EditModel: ObservableObject {
     }
 
     func age(_ subject: EditSubject) -> Int {
-        let years = Int(date / 10000) - Int(subject.birthDate / 10000)
-        return date % 10000 < subject.birthDate % 10000 ? years - 1 : years
+        Messages.age(born: subject.birthDate, on: date)
     }
 
     // MARK: Changing

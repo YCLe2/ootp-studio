@@ -23,9 +23,20 @@ void game_duplicate(int32_t player_id, bool twice);
 /* While held, requests wait; or only those for stats. */
 void game_hold(bool held);
 void game_hold_stats(bool held);
+/* Requests for fields: the code of every reply, or one that waits, and how many came. */
+void game_set_fields_code(int32_t code);
+void game_hold_fields(bool held);
+unsigned game_field_requests(void);
+/* Added to every value. */
+void game_raise_fields(int32_t by);
 unsigned game_requests(void);
 bool game_was_asked_on_main_thread(void);
 
+/* The made-up value of a field by its place in the group. */
+int32_t game_field(int32_t player_id, uint32_t group, uint32_t i);
+bool game_ask_fields(void *user, const StudioReadonlyIdentity *identity,
+                     const StudioReadonlyFieldsQuery *query, StudioReadonlyCode *code,
+                     StudioReadonlyFields *out);
 bool game_ask(void *user, const StudioReadonlyRequest *request,
               StudioReadonlyReply *reply);
 

@@ -45,7 +45,7 @@ static int connect_to(const char *path)
 
 int main(int argc, char **argv)
 {
-    const StudioReadonlyProvider provider = {NULL, no_context, no_player, NULL};
+    const StudioReadonlyProvider provider = {NULL, no_context, no_player, NULL, NULL};
     const StudioReadonlyRequest request = {.command = STUDIO_READONLY_STATUS};
     StudioReadonlyEngine engine;
     StudioReadonlyReply reply;

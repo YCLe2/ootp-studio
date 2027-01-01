@@ -10,6 +10,11 @@ StudioUIPlayer studio_ui_player(const StudioTeamView *view, uint32_t i)
                             view->roster.players[i].original_name};
 }
 
+StudioUIField studio_ui_field(const StudioReadonlyFields *fields, uint32_t i)
+{
+    return (StudioUIField){fields->values[i].place, fields->values[i].value};
+}
+
 StudioUILine studio_ui_line(const StudioStatsView *view, uint32_t i)
 {
     return (StudioUILine){view->stats.lines[i].kind, view->stats.lines[i].league_id,
