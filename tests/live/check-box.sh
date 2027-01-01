@@ -1,0 +1,89 @@
+#!/bin/bash
+# The clone and the sandbox that test games run in, tried on a made-up home with a made-up Steam game. Starts no game and
+# never reads the real folders. What the "game" does when it quits comes from tests/studio/live/temp_folder.py.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$(mktemp -d /private/tmp/ootp-box.XXXXXXXX); trap 'rm -rf "$root"' EXIT
+export HOME="$root/home"
+steam="$HOME/Library/Application Support/Steam/steamapps"; real="$steam/common/Out of the Park Baseball 27"
+app="$real/OOTP Baseball 27.app/Contents"; installed="$HOME/Library/Application Support/OOTP27 Editor"
+mkdir -p "$real/data/stats" "$app/MacOS" "$app/Frameworks/x/Versions/A" "$installed/game" "$root/precious"
+echo odb > "$real/data/stats/historical_database.odb"; echo exe > "$app/MacOS/OOTP Baseball 27"; echo acf > "$steam/appmanifest_4045750.acf"
+ln -s A "$app/Frameworks/x/Versions/Current"; ln -s "$real/data" "$installed/game/data"; echo keep > "$root/precious/file"
+. tests/live/isolate.sh
+fail() { echo "FAIL $1" >&2; exit 1; }
+outside() { (cd "$root" && find home precious -exec stat -f '%N %z %m %i' {} + | sort); }
+before=$(outside)
+n=0
+new() { n=$((n + 1)); work="$root/w$n"; mkdir "$work"; isolate "$work" || fail "a good clone was refused"; game="$ISO_R/game"; cache="$ISO_HOME/Library/Caches/Out of the Park Developments/OOTP Baseball 27"; }
+# refuses <words> <what>: no command starts any more
+refuses() { local said; if said=$(boxed "$work" /usr/bin/true 2>&1); then fail "started with $2"; fi; [[ "$said" == *"$1"* ]] || fail "$2: $said"; }
+quit='import sys, pathlib; sys.path.insert(0, sys.argv[1]); import temp_folder as t; t.empty(t.temp_folder(*map(pathlib.Path, sys.argv[2:])))'
+quits() { "$1" "$work" python3 -B -c "$quit" "$PWD/tests/studio/live" "$ISO_HOME" "$game"; }
+
+# A clone as it should be: quitting empties the cache only, and the record agrees.
+new; [[ -z $(find "$game" "$ISO_STEAM" -type l ! -path '*.app/*') ]] || fail "the clone still has a data link"
+python3 -I tests/live/box.py record "$work" "$real" "$installed"
+echo x > "$cache/sound"; boxed "$work" /usr/bin/touch "$game/data/live_start/x" "$game/temp/x"
+quits boxed; [[ -z $(ls -A "$cache") ]] || fail "the cache was not emptied"
+python3 -I tests/live/box.py compare "$work" || fail "the record differs after a normal end"
+
+# Nothing in the game's folders, above them or outside can be changed, moved or reached through a link.
+deny() { if boxed "$work" "$@" 2>/dev/null; then fail "allowed: $*"; fi; }
+for target in "$game/data" "$game/OOTP Baseball 27.app" "$ISO_STEAM/data/stats" "$real/data" "$installed" "$root/precious"; do deny /bin/rm -rf "$target"; done
+for target in "$ISO_R" "$game" "$game/temp" "$ISO_STEAM" "$ISO_HOME" "$ISO_HOME/Library" "$ISO_HOME/Library/Caches" "$cache" "$work/guard"; do deny /bin/mv "$target" "$work/away"; done
+deny /bin/sh -c 'echo >> "$1"' sh "$work/box.sb"; deny /bin/sh -c 'echo >> "$1"' sh "$work/guard/before.json"
+deny /bin/ln "$root/precious/file" "$work/hard"
+boxed "$work" /bin/ln -s "$root/precious" "$ISO_HOME/link"; refuses "바깥을 가리키는 링크" "a link made by the last run"
+if box_run "$work" /bin/sh -c 'rm "$1/link/file"' sh "$ISO_HOME" 2>/dev/null; then fail "erased through a link"; fi
+[[ "$(outside)" == "$before" ]] || fail "something outside changed"
+
+# Each way in which the game would lose its temp folder is refused before a start. Started all the same, it erases nothing.
+for broken in 'rm -r "$cache"' 'rm -r "$ISO_HOME/Library/Caches"' 'rm -r "$game/temp"' 'rm -r "$cache"; echo x > "$cache"'; do
+    new; eval "$broken"; refuses "폴더가 없음" "$broken"
+done
+new; rm -r "$ISO_HOME/Library/Caches" "$game/temp"; python3 -I tests/live/box.py record "$work"; quits box_run
+python3 -I tests/live/box.py compare "$work" || fail "the sandbox let the game's folder be emptied"
+
+# Links: in the way to a folder, in a folder that gets emptied, relative and out, and a second name of a file.
+new; mv "$ISO_HOME/Library/Caches" "$work/c"; ln -s "$work/c" "$ISO_HOME/Library/Caches"; refuses "경로에 링크가 있음" "a link on the way"
+new; rm -r "$game/data/"; ln -s "$ISO_STEAM/data" "$game/data"; refuses "경로에 링크가 있음" "the data link"
+new; ln -s "$game/data" "$cache/l"; refuses "임시 폴더에 링크가 있음" "a link among the temp files"
+new; ln -s ../../precious "$ISO_HOME/l"; refuses "바깥을 가리키는 링크" "a relative link"
+new; ln -s "$work/nothing/../../../precious" "$ISO_HOME/l"; refuses "바깥을 가리키는 링크" "a broken link that leads out"
+new; ln "$root/precious/file" "$ISO_HOME/h"; refuses "다른 이름이 있는 파일" "a second name of a file outside"; rm "$ISO_HOME/h"
+ln -s "$work" "$root/wl"; if python3 -I tests/live/box.py check "$root/wl" 2>/dev/null; then fail "a linked work folder"; fi
+mkdir "$root/q\"q"; if isolate "$root/q\"q" > /dev/null; then fail "a quote in the work folder's name"; fi
+if (HOME="$work/home" python3 -I tests/live/box.py check "$work" 2>/dev/null); then fail "a work folder around the user's home"; fi
+
+# The record: every kind of change is said, in the clone and outside, also with the old size and time.
+new; python3 -I tests/live/box.py record "$work" "$real"
+differs() { local said; if said=$(python3 -I tests/live/box.py compare "$work" 2>&1); then fail "not noticed: $1"; fi; [[ "$said" == *"$1"* ]] || fail "$said"; }
+file="$game/data/stats/historical_database.odb"
+cp -p "$file" "$work/new"; mv "$work/new" "$file"; differs "바뀜"; rm "$file"; differs "없어짐"
+echo x > "$game/new"; differs "생김"; rm -r "$game"; differs "없어짐 $game"
+new; if python3 -I tests/live/box.py compare "$work" 2>/dev/null; then fail "compared without a record"; fi
+
+# Saves that the game did not finish.
+save="$ISO_HOME/Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games/a.lg"; mkdir -p "$save"
+saves() { python3 -I tests/live/box.py saves "$work" 2>/dev/null; }
+if saves; then fail "a save without marks"; fi
+touch "$save/flag_save_completed.dat"; saves || fail "a finished save"
+touch "$save/flag_save_started.dat"; if saves; then fail "a save that was still being written"; fi
+
+# isolated.sh around a pretend game: how it ended is told apart, and a bad end closes the clone.
+run() { bash tests/studio/live/isolated.sh "$@" 2>&1; }
+game_is() { new; rm -rf "$game"; mkdir -p "$game/OOTP Baseball 27.app/Contents/MacOS" "$game/temp" "$game/data/live_start"; printf '#!/bin/sh\n%s\n' "$1" > "$ISO_GAME"; chmod +x "$ISO_GAME"; touch "$work/ready"; pid=$(run start "$work"); [[ "$pid" =~ ^[0-9]+$ ]] || fail "start: $pid"; }
+ended() { for ((i = 0; i < 100; i++)); do [[ ! -s "$work/guard/ended" ]] || return 0; sleep 0.05; done; fail "the pretend game did not end"; }
+said() { local out code=0; out=$(run finish "$work") || code=$?; [[ $code == "$1" && "$out" == *"$2"* ]] || fail "finish: $code $out"; }
+game_is 'exec sleep 30'; said 1 "still running"; out=$(run start "$work") && fail "two games"; kill "$pid"; ended; said 0 "stopped with kill"
+run start "$work" > /dev/null; kill "$(cat "$work/guard/started")"; ended; said 0 "nothing else changed"
+game_is 'exit 0'; ended; said 0 "ended by itself"
+game_is 'kill -SEGV $$'; ended; said 1 "ended abnormally"; out=$(run start "$work") && fail "started after a crash"
+save="Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games/a.lg"
+game_is "mkdir -p \"\$HOME/$save\"; touch \"\$HOME/$save/flag_save_started.dat\"; kill -9 \$\$"; ended; said 1 "저장이 끝나지 않은"
+game_is 'exit 0'; ended; echo x > "$game/new"; said 1 "생김"
+game_is 'exit 0'; ended; rm "$work/guard/ended"; said 1 "not known"
+
+[[ "$(outside)" == "$before" ]] || fail "something outside changed"
+echo "PASS the clone and the sandbox of test games (made-up files only)"
