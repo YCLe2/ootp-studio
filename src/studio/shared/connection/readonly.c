@@ -24,6 +24,9 @@ enum {
     STATS_REQUEST = IDENTITY_SIZE + 16,
     STATS_PREFIX = IDENTITY_SIZE + 20,
     STATS_PLAYER = 12,
+    FIELDS_REQUEST = IDENTITY_SIZE + 12,
+    FIELDS_PREFIX = 20, /* Without the identity. */
+    FIELD_SIZE = 8,
     LINE_COUNTS = 24,
     LINE_NAME = LINE_COUNTS + 4 * STUDIO_READONLY_MAX_COUNTS,
     LINE_SIZE = LINE_NAME + STUDIO_READONLY_NAME_SIZE,
@@ -39,6 +42,41 @@ _Static_assert(STATS_PREFIX + STUDIO_READONLY_MAX_STATS_PLAYERS * STATS_PLAYER +
 
 static const uint8_t request_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'Q'};
 static const uint8_t response_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'P'};
+
+/* The fields that the catalog calls confirmed, by its groups. Nothing partly confirmed,
+ * guessed or potential is here: nobody knows yet what those mean. The test of the app
+ * compares this with the catalog. */
+static const StudioReadonlyField running[] = { /* speed to baserunning, personality */
+    {0xc2e, 1}, {0xc2f, 1}, {0xc30, 1}, {0xc31, 1}, {0xa6, 1}, {0xa7, 1}, {0xa9, 1},
+    {0xab, 1}, {0xad, 1}, {0xaf, 1}};
+static const StudioReadonlyField hitting[] = {
+    {0xa8c, 2}, {0xa90, 1}, {0xa9a, 2}, {0xa9e, 1}, {0xaa8, 2}, {0xaac, 1}, {0xaca, 1},
+    {0xacb, 1}, {0xacc, 1}, {0xacd, 1}};
+static const StudioReadonlyField throwing[] = {
+    {0xb22, 1}, {0xb23, 1}, {0xb24, 1}, {0xb2e, 1}, {0xb2f, 1}, {0xb30, 1}, {0xb3a, 1},
+    {0xb3b, 1}, {0xb3c, 1}, {0xbfe, 1}, {0xbff, 1}, {0xc00, 1}, {0xc01, 1}, {0xc04, 1}};
+static const StudioReadonlyField fielding[] = {
+    {0xc16, 1}, {0xc17, 1}, {0xc18, 1}, {0xc19, 1}, {0xc1a, 1}, {0xc1b, 1}, {0xc1c, 1},
+    {0xc1d, 1}, {0xc1e, 1}, {0xc1f, 1}, {0xc21, 1}, {0xc22, 1}, {0xc23, 1}, {0xc24, 1},
+    {0xc25, 1}, {0xc26, 1}, {0xc27, 1}, {0xc28, 1}, {0xc29, 1}};
+
+_Static_assert(sizeof fielding / sizeof fielding[0] <= STUDIO_READONLY_MAX_FIELDS &&
+                   sizeof throwing / sizeof throwing[0] <= STUDIO_READONLY_MAX_FIELDS,
+               "a group fits in an answer");
+
+const StudioReadonlyField *studio_readonly_fields(uint32_t group, uint32_t *count)
+{
+#define LIST(list) \
+    (*count = sizeof(list) / sizeof(list)[0], (const StudioReadonlyField *)(list))
+    switch (group) {
+    case STUDIO_READONLY_RUNNING: return LIST(running);
+    case STUDIO_READONLY_HITTING: return LIST(hitting);
+    case STUDIO_READONLY_THROWING: return LIST(throwing);
+    case STUDIO_READONLY_FIELDING: return LIST(fielding);
+    default: *count = 0; return NULL;
+    }
+#undef LIST
+}
 
 static void put16(uint8_t *p, uint32_t v)
 {
@@ -315,17 +353,80 @@ static StudioReadonlyCode collect_stats(const StudioReadonlyProvider *provider,
     return STUDIO_READONLY_OK;
 }
 
-static bool command_valid(uint32_t command)
+static bool fields_query_valid(const StudioReadonlyFieldsQuery *query)
+{
+    uint32_t count;
+    return query->player_id > 0 && date_valid(query->birth_date) &&
+           studio_readonly_fields(query->group, &count) != NULL;
+}
+
+/* Of the player asked for, with every field of the group in its place. */
+static bool fields_valid(const StudioReadonlyFields *fields,
+                         const StudioReadonlyFieldsQuery *query)
+{
+    uint32_t count;
+    const StudioReadonlyField *list = studio_readonly_fields(query->group, &count);
+    if (list == NULL || fields->player_id != query->player_id ||
+        fields->birth_date != query->birth_date || fields->group != query->group ||
+        fields->position < 0 || fields->count != count)
+        return false;
+    for (uint32_t i = 0; i < count; i++) {
+        const int32_t value = fields->values[i].value;
+        if (fields->values[i].place != list[i].place ||
+            (list[i].size == 1 ? value < 0 || value > UINT8_MAX
+                               : value < INT16_MIN || value > INT16_MAX))
+            return false;
+    }
+    return true;
+}
+
+static StudioReadonlyCode collect_fields(const StudioReadonlyProvider *provider,
+                                         int32_t team_id,
+                                         const StudioReadonlyFieldsQuery *query,
+                                         uint8_t *payload, uint32_t *size)
+{
+    StudioReadonlyFields fields;
+    memset(&fields, 0, sizeof fields);
+    if (provider->read_fields == NULL)
+        return STUDIO_READONLY_DENIED;
+    const StudioReadonlyCode code =
+        provider->read_fields(provider->user, team_id, query, &fields);
+    if (code == STUDIO_READONLY_NOT_ON_TEAM)
+        return code;
+    if (code != STUDIO_READONLY_OK || !fields_valid(&fields, query))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    put32(payload, (uint32_t)fields.player_id);
+    put32(payload + 4, fields.birth_date);
+    put32(payload + 8, (uint32_t)fields.position);
+    put32(payload + 12, fields.group);
+    put32(payload + 16, fields.count);
+    for (uint32_t i = 0; i < fields.count; i++) {
+        put32(payload + FIELDS_PREFIX + i * FIELD_SIZE, fields.values[i].place);
+        put32(payload + FIELDS_PREFIX + i * FIELD_SIZE + 4,
+              (uint32_t)fields.values[i].value);
+    }
+    *size = FIELDS_PREFIX + fields.count * FIELD_SIZE;
+    return STUDIO_READONLY_OK;
+}
+
+/* What the general client may ask for. */
+static bool is_general(uint32_t command)
 {
     return command == STUDIO_READONLY_STATUS || command == STUDIO_READONLY_ROSTER ||
            command == STUDIO_READONLY_STATS;
+}
+
+static bool command_valid(uint32_t command)
+{
+    return is_general(command) || command == STUDIO_READONLY_FIELDS;
 }
 
 static uint32_t request_length(uint32_t command)
 {
     return command == STUDIO_READONLY_ROSTER  ? ROSTER_PREFIX
            : command == STUDIO_READONLY_STATS ? STATS_REQUEST
-                                              : 0;
+           : command == STUDIO_READONLY_FIELDS ? FIELDS_REQUEST
+                                               : 0;
 }
 
 /* Needs a full header. On OK, *length is the exact payload size. */
@@ -362,6 +463,7 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
     StudioReadonlyIdentity wanted = {0}, before = {0};
     StudioReadonlyContext context;
     StudioReadonlyStatsQuery query = {0};
+    StudioReadonlyFieldsQuery wanted_fields = {0};
     uint32_t limit = 0, count = 0;
     if (command != STUDIO_READONLY_STATUS) {
         wanted = get_identity(request + REQUEST_HEADER);
@@ -378,6 +480,12 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
         for (int i = 0; i < STUDIO_READONLY_MAX_STATS_PLAYERS; i++)
             query.player_ids[i] = get_signed(fields + 8 + 4 * i);
         if (!query_valid(&query))
+            return STUDIO_READONLY_BAD_PLAYERS;
+    } else if (command == STUDIO_READONLY_FIELDS) {
+        wanted_fields.player_id = get_id(fields);
+        wanted_fields.birth_date = get32(fields + 4);
+        wanted_fields.group = get32(fields + 8);
+        if (!fields_query_valid(&wanted_fields))
             return STUDIO_READONLY_BAD_PLAYERS;
     }
 
@@ -397,10 +505,13 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
     }
     if (!identity_equal(&wanted, &before))
         return STUDIO_READONLY_STALE;
-    uint32_t stats_size = 0;
+    uint32_t size_read = 0;
     if (command == STUDIO_READONLY_STATS)
         code = collect_stats(provider, before.team_id, &query, payload + IDENTITY_SIZE,
-                             &stats_size);
+                             &size_read);
+    else if (command == STUDIO_READONLY_FIELDS)
+        code = collect_fields(provider, before.team_id, &wanted_fields,
+                              payload + IDENTITY_SIZE, &size_read);
     else
         code = collect(provider, before.team_id, limit, payload + ROSTER_PREFIX,
                        &count, truncated);
@@ -414,8 +525,8 @@ static StudioReadonlyCode dispatch(const StudioReadonlyProvider *provider,
         return code;
     if (!identity_equal(&before, &context.identity))
         return STUDIO_READONLY_STALE;
-    if (command == STUDIO_READONLY_STATS) {
-        *payload_size = IDENTITY_SIZE + stats_size;
+    if (command != STUDIO_READONLY_ROSTER) {
+        *payload_size = IDENTITY_SIZE + size_read;
         return STUDIO_READONLY_OK;
     }
     put32(payload + IDENTITY_SIZE, count);
@@ -546,7 +657,7 @@ bool studio_readonly_serve(const StudioReadonlyEngine *engine, int fd)
 bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request)
 {
     uint8_t data[STUDIO_READONLY_MAX_REQUEST] = {0};
-    if (request == NULL || !command_valid((uint32_t)request->command))
+    if (request == NULL || !is_general((uint32_t)request->command))
         return false;
     const uint32_t length = request_length((uint32_t)request->command);
     uint8_t *fields = data + REQUEST_HEADER + IDENTITY_SIZE;
@@ -569,23 +680,35 @@ bool studio_readonly_client_send(int fd, const StudioReadonlyRequest *request)
            write_all(fd, data, REQUEST_HEADER + (size_t)length);
 }
 
+/* Reads the header of a reply to the command. */
+static bool receive_header(int fd, uint32_t command, StudioReadonlyCode *code,
+                           uint32_t *flags, uint32_t *length, uint64_t deadline)
+{
+    uint8_t header[RESPONSE_HEADER];
+    if (!read_all(fd, header, sizeof header, deadline) ||
+        memcmp(header, response_magic, MAGIC_SIZE) != 0 ||
+        get16(header + 4) != STUDIO_READONLY_VERSION || get16(header + 6) != command)
+        return false;
+    *flags = get16(header + 10);
+    *length = get32(header + 12);
+    const uint32_t value = get16(header + 8);
+    if (value < STUDIO_READONLY_OK || value > STUDIO_READONLY_TOO_MANY_LINES)
+        return false;
+    *code = (StudioReadonlyCode)value;
+    return true;
+}
+
 static bool receive_reply(int fd, const StudioReadonlyRequest *request,
                           StudioReadonlyReply *reply, uint64_t deadline)
 {
-    uint8_t header[RESPONSE_HEADER];
     uint8_t payload[STUDIO_READONLY_MAX_RESPONSE - RESPONSE_HEADER];
-    if (!read_all(fd, header, sizeof header, deadline) ||
-        memcmp(header, response_magic, MAGIC_SIZE) != 0 ||
-        get16(header + 4) != STUDIO_READONLY_VERSION ||
-        get16(header + 6) != (uint32_t)request->command)
+    StudioReadonlyCode code;
+    uint32_t flags, length;
+    if (!receive_header(fd, (uint32_t)request->command, &code, &flags, &length, deadline))
         return false;
-    uint32_t code = get16(header + 8), flags = get16(header + 10);
-    uint32_t length = get32(header + 12);
-    bool roster = request->command == STUDIO_READONLY_ROSTER;
+    const bool roster = request->command == STUDIO_READONLY_ROSTER;
     const bool stats = request->command == STUDIO_READONLY_STATS;
-    if (code < STUDIO_READONLY_OK || code > STUDIO_READONLY_TOO_MANY_LINES)
-        return false;
-    reply->code = (StudioReadonlyCode)code;
+    reply->code = code;
     if (code != STUDIO_READONLY_OK)
         return length == 0 && flags == 0;
     if (length > sizeof payload || flags > (roster ? FLAG_TRUNCATED : 0u) ||
@@ -639,9 +762,67 @@ bool studio_readonly_client_receive_by(int fd, const StudioReadonlyRequest *requ
     if (reply == NULL)
         return false;
     memset(reply, 0, sizeof *reply);
-    if (request != NULL && command_valid((uint32_t)request->command) &&
+    if (request != NULL && is_general((uint32_t)request->command) &&
         receive_reply(fd, request, reply, deadline))
         return true;
     memset(reply, 0, sizeof *reply);
+    return false;
+}
+
+static bool exchange_fields(int fd, const StudioReadonlyIdentity *identity,
+                            const StudioReadonlyFieldsQuery *query,
+                            StudioReadonlyCode *code, StudioReadonlyFields *out,
+                            uint64_t deadline)
+{
+    enum { MOST = IDENTITY_SIZE + FIELDS_PREFIX + STUDIO_READONLY_MAX_FIELDS * FIELD_SIZE };
+    uint8_t data[MOST] = {0};
+    uint32_t flags, length;
+    memcpy(data, request_magic, MAGIC_SIZE);
+    put16(data + 4, STUDIO_READONLY_VERSION);
+    put16(data + 6, STUDIO_READONLY_FIELDS);
+    put32(data + 8, FIELDS_REQUEST);
+    put_identity(data + REQUEST_HEADER, identity);
+    uint8_t *const fields = data + REQUEST_HEADER + IDENTITY_SIZE;
+    put32(fields, (uint32_t)query->player_id);
+    put32(fields + 4, query->birth_date);
+    put32(fields + 8, query->group);
+    if (!disable_sigpipe(fd) || !write_all(fd, data, REQUEST_HEADER + FIELDS_REQUEST) ||
+        !receive_header(fd, STUDIO_READONLY_FIELDS, code, &flags, &length, deadline) ||
+        flags != 0)
+        return false;
+    if (*code != STUDIO_READONLY_OK)
+        return length == 0;
+    if (length < IDENTITY_SIZE + FIELDS_PREFIX || length > MOST ||
+        !read_all(fd, data, length, deadline))
+        return false;
+    const StudioReadonlyIdentity found = get_identity(data);
+    const uint8_t *p = data + IDENTITY_SIZE;
+    out->player_id = get_signed(p);
+    out->birth_date = get32(p + 4);
+    out->position = get_signed(p + 8);
+    out->group = get32(p + 12);
+    out->count = get32(p + 16);
+    if (out->count > STUDIO_READONLY_MAX_FIELDS ||
+        length != IDENTITY_SIZE + FIELDS_PREFIX + out->count * FIELD_SIZE)
+        return false;
+    for (uint32_t i = 0; i < out->count; i++) {
+        out->values[i].place = get32(p + FIELDS_PREFIX + i * FIELD_SIZE);
+        out->values[i].value = get_signed(p + FIELDS_PREFIX + i * FIELD_SIZE + 4);
+    }
+    return identity_valid(&found) && identity_equal(&found, identity) &&
+           fields_valid(out, query);
+}
+
+bool studio_readonly_client_fields(int fd, const StudioReadonlyIdentity *identity,
+                                   const StudioReadonlyFieldsQuery *query,
+                                   StudioReadonlyCode *code, StudioReadonlyFields *out,
+                                   uint64_t deadline)
+{
+    memset(out, 0, sizeof *out);
+    *code = STUDIO_READONLY_NO_REPLY;
+    if (exchange_fields(fd, identity, query, code, out, deadline))
+        return true;
+    memset(out, 0, sizeof *out);
+    *code = STUDIO_READONLY_NO_REPLY;
     return false;
 }

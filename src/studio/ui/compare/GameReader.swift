@@ -1,66 +1,5 @@
 import Foundation
 
-/// The save, team and day that what is on screen belongs to.
-struct SaveIdentity: Equatable {
-    let generation: UInt64
-    let teamID: Int32
-    let date: UInt32
-
-    init(_ identity: StudioReadonlyIdentity) {
-        generation = identity.generation
-        teamID = identity.team_id
-        date = identity.date
-    }
-}
-
-struct SaveInfo: Equatable {
-    let identity: SaveIdentity
-    let teamName: String
-    let leagueName: String
-}
-
-struct Player: Identifiable, Hashable {
-    let id: Int32
-    let birthDate: UInt32
-    let name: String
-    let originalName: String
-
-    init(_ player: StudioUIPlayer) {
-        id = player.player_id
-        birthDate = player.birth_date
-        originalName = String(cString: player.original_name)
-        let shown = String(cString: player.name)
-        name = !shown.isEmpty ? shown
-            : !originalName.isEmpty ? originalName : "선수 \(player.player_id)"
-    }
-}
-
-/// A copy of the team view that never changes, so any thread may search it.
-final class Roster: @unchecked Sendable {
-    private let view: UnsafeMutablePointer<StudioTeamView>
-    let players: [Player]
-    let isTruncated: Bool
-
-    init(copying source: UnsafePointer<StudioTeamView>) {
-        view = .allocate(capacity: 1)
-        view.initialize(from: source, count: 1)
-        let copy = view
-        players = (0..<source.pointee.roster.count).map {
-            Player(studio_ui_player(copy, $0))
-        }
-        isTruncated = source.pointee.roster.truncated
-    }
-
-    deinit { view.deallocate() }
-
-    func search(_ text: String) -> [Player] {
-        guard !players.isEmpty else { return [] }
-        var positions = [UInt32](repeating: 0, count: players.count)
-        let found = studio_team_view_search(view, text, &positions, positions.count)
-        return positions.prefix(min(found, positions.count)).map { players[Int($0)] }
-    }
-}
-
 enum StatKind: Int, CaseIterable, Identifiable {
     case batting = 1, pitching = 2
     var id: Int { rawValue }
@@ -102,59 +41,29 @@ struct Comparison {
 }
 
 struct Reading {
-    enum Outcome: Equatable {
-        case read
-        case refused(StudioReadonlyCode)
-        case disconnected
-        /// The roster has the same ID twice.
-        case unreliable
-    }
-    enum Change: Equatable { case save, team, date, players, stats }
-
-    var outcome: Outcome
+    var outcome: ReadOutcome
     var save: SaveInfo?
     var roster: Roster?
     var players: [Player?] = [nil, nil]
     var comparison: Comparison?
     /// Why the seasons could not be read although the roster was.
-    var statsRefusal: Outcome?
-    var change: Change?
+    var statsRefusal: ReadOutcome?
+    var change: ReadChange?
 }
 
-/// Owns the copies of the game's data. All of it, and every request to the game, stays
-/// on one queue of its own, so a slow game never holds up the main thread.
-final class GameReader: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "ootp-studio.reader", qos: .userInitiated)
-    private let ask: StudioTeamViewAsk
-    private let user: UnsafeMutableRawPointer?
-    private let team = UnsafeMutablePointer<StudioTeamView>.allocate(capacity: 1)
+/// Reads what the comparison shows: season lines, and never the Editor's fields.
+final class GameReader: TeamReader, @unchecked Sendable {
     private let stats = UnsafeMutablePointer<StudioStatsView>.allocate(capacity: 1)
-    private var roster: Roster?
-    private var rosterSnapshot: UInt64 = 0
     private var lastAsked: (players: [Int32], seasonsBack: UInt32) = ([], 0)
-    private var deadline: TimeInterval = 0
 
-    /// The user pointer has to outlive the reader.
-    init(ask: @escaping StudioTeamViewAsk, user: UnsafeMutableRawPointer?) {
-        self.ask = ask
-        self.user = user
-        // As the C side wants them: zeroed.
-        for (memory, size) in [(UnsafeMutableRawPointer(team), MemoryLayout<StudioTeamView>.size),
-                               (UnsafeMutableRawPointer(stats), MemoryLayout<StudioStatsView>.size)] {
-            memset(memory, 0, size)
-        }
+    override init(ask: @escaping StudioTeamViewAsk, user: UnsafeMutableRawPointer?) {
+        memset(stats, 0, MemoryLayout<StudioStatsView>.size)
+        super.init(ask: ask, user: user)
     }
 
-    deinit {
-        team.deallocate()
-        stats.deallocate()
-    }
+    deinit { stats.deallocate() }
 
-    /// Counts neither sleep nor changes of the clock.
-    static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
-
-    /// Answers on the main thread. The limit is for all requests of this reading
-    /// together: after it the game is asked nothing more, as nobody waits for that.
+    /// Answers on the main thread.
     func read(_ query: CompareQuery, limit: TimeInterval,
               done: @escaping @MainActor (Reading) -> Void) {
         queue.async {
@@ -164,65 +73,18 @@ final class GameReader: @unchecked Sendable {
         }
     }
 
-    /// What the C side asks through; the user is the reader, which `read` keeps alive.
-    private static let askInTime: StudioTeamViewAsk = { user, request, reply in
-        let reader = Unmanaged<GameReader>.fromOpaque(user!).takeUnretainedValue()
-        guard now < reader.deadline else {
-            memset(reply!, 0, MemoryLayout<StudioReadonlyReply>.size)
-            return false
-        }
-        return reader.ask(reader.user, request, reply)
-    }
-    private var me: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
-
     private func readNow(_ query: CompareQuery) -> Reading {
-        let change = studio_team_view_refresh(team, Self.askInTime, me)
-        let failure: Reading.Outcome? = switch change {
-        case STUDIO_TEAM_VIEW_DISCONNECTED: .disconnected
-        case STUDIO_TEAM_VIEW_REFUSED: .refused(team.pointee.code)
-        case STUDIO_TEAM_VIEW_UNRELIABLE: .unreliable
-        default: nil
-        }
-        if let failure {
+        let outcome = readTeam()
+        guard outcome == .read else {
             studio_stats_view_clear(stats)
-            roster = nil
-            return Reading(outcome: failure)
+            return Reading(outcome: outcome)
         }
-        if roster == nil || rosterSnapshot != team.pointee.snapshot {
-            roster = Roster(copying: team)
-            rosterSnapshot = team.pointee.snapshot
-        }
-        let identity = SaveIdentity(team.pointee.roster.identity)
         var reading = Reading(outcome: .read)
         reading.roster = roster
-        reading.save = SaveInfo(identity: identity,
-                                teamName: String(cString: studio_ui_team_name(team)),
-                                leagueName: String(cString: studio_ui_league_name(team)))
-        reading.players = keep(query, identity: identity, change: &reading.change)
+        reading.save = save
+        reading.players = keep(query.players, basis: query.basis, change: &reading.change)
         compare(query, into: &reading)
         return reading
-    }
-
-    /// The chosen players that are still the same people on the same team. A new day
-    /// keeps them, once the roster of that day has them.
-    private func keep(_ query: CompareQuery, identity: SaveIdentity,
-                      change: inout Reading.Change?) -> [Player?] {
-        if let basis = query.basis, basis != identity {
-            change = basis.generation != identity.generation ? .save
-                : basis.teamID != identity.teamID ? .team : .date
-            if change != .date { return [nil, nil] }
-        }
-        let kept = query.players.map { player -> Player? in
-            guard let player else { return nil }
-            // The team view refuses a roster with an ID twice. Never pick one of them.
-            let known = roster!.players.filter { $0.id == player.id }
-            guard known.count == 1, known[0].birthDate == player.birthDate else { return nil }
-            return known[0]
-        }
-        if zip(kept, query.players).contains(where: { ($0 == nil) != ($1 == nil) }) {
-            change = .players
-        }
-        return kept
     }
 
     private func compare(_ query: CompareQuery, into reading: inout Reading) {

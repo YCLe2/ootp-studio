@@ -9,9 +9,7 @@ struct EditScreen: View {
             MockBar()
             Divider()
             if model.catalog == nil {
-                ContentUnavailableView("필드 목록을 읽을 수 없습니다", systemImage: "exclamationmark.triangle",
-                                       description: Text("앱에 든 목록이 없거나 이 버전과 맞지 않아 아무것도 편집할 수 없습니다."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                NoCatalog()
             } else {
                 HStack(spacing: 0) {
                     SubjectList(model: model).frame(width: 230)
@@ -25,6 +23,14 @@ struct EditScreen: View {
                 }
             }
         }
+    }
+}
+
+struct NoCatalog: View {
+    var body: some View {
+        ContentUnavailableView("필드 목록을 읽을 수 없습니다", systemImage: "exclamationmark.triangle",
+                               description: Text("앱에 든 목록이 없거나 이 버전과 맞지 않아 아무 항목도 보여 줄 수 없습니다."))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -172,7 +178,7 @@ struct EditDetail: View {
 /// window the names stay next to their values.
 enum Column {
     static let name: CGFloat = 136, widestName: CGFloat = 220, kind: CGFloat = 32,
-               now: CGFloat = 74, new: CGFloat = 76, difference: CGFloat = 40
+               now: CGFloat = 74, new: CGFloat = 76, difference: CGFloat = 62
 }
 
 struct FieldTable: View {

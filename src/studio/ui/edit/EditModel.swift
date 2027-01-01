@@ -111,8 +111,7 @@ final class EditModel: ObservableObject {
     }
 
     func age(_ subject: EditSubject) -> Int {
-        let years = Int(date / 10000) - Int(subject.birthDate / 10000)
-        return date % 10000 < subject.birthDate % 10000 ? years - 1 : years
+        Messages.age(born: subject.birthDate, on: date)
     }
 
     // MARK: Changing
@@ -212,12 +211,14 @@ final class EditModel: ObservableObject {
         }
     }
 
-    /// Nil if what was typed is no number. Only digits, and for the ratio one point.
+    /// Nil if what was typed is no number. Only digits, and for the ratio one point with no more
+    /// decimals than are shown.
     var splitAsked: Double? {
         guard let splitEntry else { return nil }
         let text = splitEntry.text.trimmingCharacters(in: .whitespaces)
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count <= (splitEntry.part == .ratio ? 2 : 1), text.utf8.count <= 12,
+              parts.count < 2 || parts[1].count <= RatioText.most,
               parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
         return Double(text)
     }
@@ -231,7 +232,7 @@ final class EditModel: ObservableObject {
         }
         guard let splitEntry else { return .empty }
         guard let asked = splitAsked else {
-            return .refused(splitEntry.part == .ratio ? "0보다 큰 숫자만 가능" : "1~600 정수만 가능")
+            return .refused(splitEntry.part == .ratio ? "0보다 큰 숫자만 가능 (소수점 \(RatioText.most)자리까지)" : "1~600 정수만 가능")
         }
         do {
             return .preview(try now.changing(splitEntry.part, to: asked))

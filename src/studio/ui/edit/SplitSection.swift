@@ -6,6 +6,8 @@ struct SplitSection: View {
     @ObservedObject var model: EditModel
     let subject: EditSubject
 
+    static let ratioMeaning = "좌우 비율은 내부 변환 척도에서 우투수 상대를 좌투수 상대로 나눈 값입니다. 1보다 크면 우투수 상대가 더 높고, 위의 두 값을 바로 나눈 것과는 다릅니다."
+
     var body: some View {
         let state = model.splitState
         VStack(alignment: .leading, spacing: 0) {
@@ -25,6 +27,9 @@ struct SplitSection: View {
             }
             message(state).font(.caption).lineLimit(2)
                 .padding(.horizontal, 16).padding(.top, 5)
+            Text(Self.ratioMeaning).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16).padding(.top, 2)
             Text("모의 계산만 하며 적용하지 않습니다. 1~600은 계산식을 확인한 범위이고, 게임의 실제 상한은 확인하지 못했습니다.")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 8)
@@ -61,9 +66,11 @@ struct SplitRow: View {
     var body: some View {
         let isEntered = model.splitEntry?.part == part
         HStack(spacing: 8) {
-            Text(part.rawValue).frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
+            (Text(part.rawValue) + Text(part == .ratio ? "  우 ÷ 좌" : "").font(.caption).foregroundStyle(.secondary))
+                .help(part == .ratio ? SplitSection.ratioMeaning : "")
+                .lineLimit(1).frame(minWidth: Column.name, maxWidth: Column.widestName, alignment: .leading)
             Text("").frame(width: Column.kind)
-            Text(now.map { SplitAbility.text($0, part) } ?? "–")
+            Text(now.map(text) ?? "–")
                 .frame(width: Column.now, alignment: .trailing)
             input.frame(width: Column.new, alignment: .trailing)
             Text(difference).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
@@ -87,7 +94,7 @@ struct SplitRow: View {
             Image(systemName: "lock").foregroundStyle(.tertiary).accessibilityLabel("잠김")
         } else {
             TextField(part.rawValue, text: Binding { model.splitText(part) } set: { model.setSplit($0, part) },
-                      prompt: Text(now.map { SplitAbility.text($0, part) } ?? ""))
+                      prompt: Text(now.map(text) ?? ""))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder).controlSize(.small)
                 .multilineTextAlignment(.trailing)
@@ -98,17 +105,24 @@ struct SplitRow: View {
 
     private var difference: String {
         guard let now, let after, now != after else { return "" }
-        guard part == .ratio else { return EditText.signed(Int(after - now)) }
-        let change = String(format: "%.2f", abs(after - now))
-        return (after < now ? "−" : "+") + change
+        return part == .ratio ? RatioText.difference(from: now, to: after) : EditText.signed(Int(after - now))
+    }
+
+    /// The row's values all with the same number of decimals.
+    private func text(_ value: Double) -> String {
+        part == .ratio ? RatioText.text(value, decimals: RatioText.decimals([now, after].compactMap { $0 }))
+            : "\(Int(value))"
     }
 
     @ViewBuilder private func expected(_ isEntered: Bool) -> some View {
         if let after, let now {
-            HStack(spacing: 6) {
-                Text("예상 \(SplitAbility.text(after, part))").fontWeight(.semibold).foregroundStyle(.tint)
-                Text(after == now ? "유지" : isEntered && after == model.splitAsked ? "입력한 값" : "계산값")
-                    .foregroundStyle(.secondary)
+            let value = Text("예상 \(text(after))").fontWeight(.semibold).foregroundStyle(.tint)
+            let source = Text(after == now ? "유지" : isEntered && after == model.splitAsked ? "입력한 값" : "계산값")
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) { // the number is never cut
+                HStack(spacing: 6) { value; source }
+                value
+                value.font(.caption)
             }
         } else {
             Color.clear // keeps the row as wide as the others

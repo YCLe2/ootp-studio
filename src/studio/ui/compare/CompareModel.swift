@@ -1,99 +1,37 @@
-import Combine
 import Foundation
 
-/// What the comparison screen shows. Every choice of the user starts a new request; an
-/// answer to any but the newest one is thrown away.
+/// What the comparison screen shows. Every choice of the user starts a new request.
 @MainActor
-final class CompareModel: ObservableObject {
-    enum Link: Equatable {
-        case connecting, connected, waiting, disconnected
-        case refused(StudioReadonlyCode)
-        case unreliable
-    }
-
-    @Published private(set) var link = Link.connecting
-    @Published private(set) var save: SaveInfo?
-    @Published private(set) var roster: Roster?
+final class CompareModel: GameModel {
     @Published private(set) var query = CompareQuery()
     @Published private(set) var comparison: Comparison?
-    @Published private(set) var statsRefusal: Reading.Outcome?
-    @Published private(set) var notice: String?
-    @Published private(set) var lastRead: Date?
+    @Published private(set) var statsRefusal: ReadOutcome?
     /// The place that the next chosen player takes.
     @Published private(set) var activeSlot = 0
-    @Published var search = ""
     /// The playing time being typed; used only by `applyTargetText`.
     @Published var targetText = "" { didSet { isTargetWrong = false } }
     @Published private(set) var isTargetWrong = false
 
     private let reader: GameReader
-    private var number: UInt64 = 0
-    private var startedAt: TimeInterval?
     private var lastKind = StatKind.batting // so that a new request does not flip it
-    private var timer: AnyCancellable?
-    private var isStopped = false
-
-    /// How long an unanswered request leaves the last result on screen. An answer that
-    /// takes longer is not used at all.
-    var patience: TimeInterval = 3
-    var interval: TimeInterval = 2
 
     init(reader: GameReader) {
         self.reader = reader
     }
 
-    var isReading: Bool { startedAt != nil }
-    var found: [Player] { roster?.search(search) ?? [] }
     var hasBoth: Bool { query.players.allSatisfy { $0 != nil } }
 
     // MARK: Asking
 
-    /// While the screen is open, and only then. Starting twice leaves one timer.
-    func start() {
-        isStopped = false
-        refresh()
-        timer = Timer.publish(every: interval, on: .main, in: .common).autoconnect()
-            .sink { [weak self] _ in self?.tick() }
+    override func ask(_ number: UInt64) {
+        reader.read(query, limit: patience) { [weak self] in
+            if let self, accepts(number) { use($0) }
+        }
     }
 
-    /// The game is asked nothing more, and an answer still on its way is thrown away. What
-    /// was read goes too: nobody watches whether it stays true. Only the choice is kept, and
-    /// the next answer checks it against the save, club and birth dates as always.
-    func stop() {
-        isStopped = true
-        timer = nil
-        number += 1
-        link = .connecting
-        save = nil
-        roster = nil
+    override func dropResult() {
         comparison = nil
         statsRefusal = nil
-        notice = nil
-        lastRead = nil
-    }
-
-    func tick() {
-        if isLate { giveUp() }
-        refresh()
-    }
-
-    /// At most one request is under way, also after it is too late, so that none pile up
-    /// behind a game that does not answer. `receive` starts the next.
-    func refresh() {
-        guard startedAt == nil, !isStopped else { return }
-        startedAt = GameReader.now
-        let asked = number
-        reader.read(query, limit: patience) { [weak self] in self?.receive($0, asked: asked) }
-    }
-
-    private var isLate: Bool { startedAt.map { GameReader.now - $0 >= patience } ?? false }
-
-    /// Nobody can say any more whether what is on screen is still true. The choice stays
-    /// and is checked with the next answer.
-    private func giveUp() {
-        comparison = nil
-        statsRefusal = nil
-        link = .waiting
     }
 
     private func change(_ edit: (inout CompareQuery) -> Void) {
@@ -101,20 +39,10 @@ final class CompareModel: ObservableObject {
         edit(&next)
         guard next != query else { return }
         query = next
-        number += 1
-        comparison = nil
-        statsRefusal = nil
-        notice = nil
-        refresh()
+        askAgain()
     }
 
-    private func receive(_ reading: Reading, asked: UInt64) {
-        let late = isLate // whether or not `tick` has noticed
-        startedAt = nil
-        guard !isStopped else { return }
-        if late { giveUp() }
-        guard !late, asked == number else { return refresh() }
-        lastRead = Date()
+    private func use(_ reading: Reading) {
         switch reading.outcome {
         case .disconnected:
             clear(link: .disconnected)
@@ -135,6 +63,8 @@ final class CompareModel: ObservableObject {
                 query.players = reading.players
                 activeSlot = reading.players.firstIndex { $0 == nil } ?? activeSlot
             }
+            let moved = reading.save.flatMap { arrive($0.identity) }
+            if moved != nil { query.leagueID = 0 } // of the other save
             query.basis = query.players.contains { $0 != nil } ? reading.save?.identity : nil
             var leagueLost: StatKind?
             if let comparison = reading.comparison, query.leagueID != 0,
@@ -148,9 +78,8 @@ final class CompareModel: ObservableObject {
                 targetText = "" // in the other unit
             }
             statsRefusal = reading.statsRefusal
-            if let change = reading.change {
+            if let change = moved ?? reading.change {
                 notice = Messages.notice(change)
-                if change == .save || change == .team { search = "" }
             } else if let leagueLost {
                 notice = Messages.leagueLost(leagueLost)
             }
@@ -161,8 +90,7 @@ final class CompareModel: ObservableObject {
         self.link = link
         save = nil
         roster = nil
-        comparison = nil
-        statsRefusal = nil
+        dropResult()
         notice = nil
         activeSlot = 0
         search = "" // for players of another club, perhaps

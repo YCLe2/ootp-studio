@@ -16,6 +16,7 @@ import os
 import pathlib
 import stat
 import sys
+import time
 
 CACHE = "home/Library/Caches/Out of the Park Developments/OOTP Baseball 27"
 GAME = "home/Library/Application Support/OOTP27 Editor/game"
@@ -121,15 +122,24 @@ def save_list(work):
     for path in sorted(root.glob("*.lg")):
         if path.is_symlink() or not path.is_dir():
             raise Refused(f"세이브가 폴더가 아님: {path.name}")
-        files = {name: entry for name, entry in listing(path).items()
+        all_files = listing(path)
+        files = {name: entry for name, entry in all_files.items()
                  if name.split("/")[0] != "temp" and entry[0] != stat.S_IFDIR}
-        found[path.name] = {"folder": path.stat().st_ino, "files": files}
+        # Nothing in a save is a link, a pipe or the like, and a mark is never a folder.
+        odd = sorted(name for name, entry in all_files.items() if name.split("/")[0] != "temp" and
+                     (entry[0] not in (stat.S_IFREG, stat.S_IFDIR) or
+                      name in (STARTED, COMPLETED) and entry[0] != stat.S_IFREG))
+        found[path.name] = {"folder": path.stat().st_ino, "files": files, "odd": odd,
+                            "empty": all_files == {"temp": [stat.S_IFDIR]}}
     return found
 
 
-def unfinished(files):
+def unfinished(save):
     """Why this is no complete save. The game removes the first mark when it makes the second,
     which was the last file written in each save looked at."""
+    files = save["files"]
+    if save["odd"]:
+        return "보통 파일이 아닌 것이 든 세이브: " + ", ".join(save["odd"][:5])
     if STARTED in files or COMPLETED not in files:
         return "저장이 끝나지 않은 세이브"
     missing = [name for name in CORE if name not in files or files[name][0] != stat.S_IFREG or not files[name][1]]
@@ -137,11 +147,16 @@ def unfinished(files):
         return "핵심 파일이 없거나 빈 세이브: " + ", ".join(missing)
     if any(files[name][2] > files[COMPLETED][2] for name in CORE):
         return "완료 표시 뒤에 바뀐 세이브"
+    if files[COMPLETED][2] > time.time_ns() + 2_000_000_000:  # It would hide later changes.
+        return "완료 표시의 시각이 미래인 세이브"
+    if any(files[name][3] == files[COMPLETED][3] for name in CORE):
+        return "완료 표시가 핵심 파일과 같은 파일인 세이브"
     return None
 
 
 def compare_saves(work, before, saved):
-    """Yields what is wrong. A new save is none of it, and is only said."""
+    """Yields what is wrong. A new save is none of it, and is only said. Nor is a new folder with
+    nothing but an empty temp in it: the game makes one on its way out of the start screen."""
     now = save_list(work)
     if before is not None and now is None:
         yield "saved_games 폴더가 없어짐"
@@ -167,8 +182,10 @@ def compare_saves(work, before, saved):
             yield f"저장하지 않은 세이브가 바뀜: {name} ({', '.join(sorted(changed)[:5])})"
     for name, new in now.items():
         if name not in before:
-            print(f"새 세이브: {name}")
-        if why := unfinished(new["files"]):
+            print(f"빈 세이브 폴더가 생김: {name}" if new["empty"] else f"새 세이브: {name}")
+        if new["empty"] and name not in saved:
+            continue # one that was a save before has changed, which is said above
+        if why := unfinished(new):
             yield f"{why}: {name}"
 
 
@@ -211,7 +228,7 @@ def compare(work, saved):
 
 def saves(work):
     bad = [f"{why}: {name}" for name, save in (save_list(work) or {}).items()
-           if (why := unfinished(save["files"]))]
+           if not save["empty"] and (why := unfinished(save))]
     if bad:
         raise Refused("\n".join(bad))
 

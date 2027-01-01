@@ -17,4 +17,9 @@ bool studio_client_ask(void *path, const StudioReadonlyRequest *request,
 bool studio_client_ask_within(const char *path, const StudioReadonlyRequest *request,
                               StudioReadonlyReply *reply, uint32_t limit_ms);
 
+/* The same for the fields of one player. For the Editor alone (readonly.h). */
+bool studio_client_fields(void *path, const StudioReadonlyIdentity *identity,
+                          const StudioReadonlyFieldsQuery *query,
+                          StudioReadonlyCode *code, StudioReadonlyFields *out);
+
 #endif

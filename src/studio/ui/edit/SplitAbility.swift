@@ -130,7 +130,33 @@ struct SplitAbility: Equatable {
         }
     }
 
-    static func text(_ value: Double, _ part: Part) -> String {
-        part == .ratio ? String(format: "%.3f", value) : "\(Int(value))"
+}
+
+/// How a ratio is written. As many decimals can be entered as are ever shown, and the values of
+/// one row, with their difference, are all shown with the same number of them.
+enum RatioText {
+    static let fewest = 3, most = 6
+    private static let whole = 1_000_000 // ten to the power of `most`
+
+    private static func units(_ value: Double) -> Int { Int((value * Double(whole)).rounded()) }
+
+    /// As few as show all of these as well as the most would.
+    static func decimals(_ values: [Double]) -> Int {
+        var count = most, step = 10
+        while count > fewest, values.allSatisfy({ units($0) % step == 0 }) { (count, step) = (count - 1, step * 10) }
+        return count
+    }
+
+    private static func write(_ units: Int, _ decimals: Int) -> String {
+        "\(units / whole)." + String(String(units % whole + whole).dropFirst().prefix(decimals))
+    }
+
+    static func text(_ value: Double, decimals: Int) -> String { write(units(value), decimals) }
+
+    /// Between the values as they are shown. Nothing only if they are the same, and never a zero.
+    static func difference(from old: Double, to new: Double) -> String {
+        guard old != new else { return "" }
+        let change = units(new) - units(old), sign = new < old ? "−" : "+"
+        return change == 0 ? "\(sign)\(write(1, most)) 미만" : sign + write(abs(change), decimals([old, new]))
     }
 }
