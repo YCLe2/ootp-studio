@@ -76,6 +76,23 @@ touch "$save/flag_save_started.dat"; if saves; then fail "a save that was still 
 echo later > "$save/world.dat"; if saves; then fail "changed after it was finished"; fi
 
 echo 1 > "$save/world.dat"; touch "$save/flag_save_completed.dat"; saves || fail "a repaired save"
+# The marks are files of their own, written last.
+odd() { local said; if said=$(python3 -I tests/live/box.py saves "$work" 2>&1); then fail "not noticed: $2"; fi; [[ "$said" == *"$1"* ]] || fail "$2: $said"; rm -rf "$save"; fill "$save" 1; saves || fail "after $2"; }
+mark="$save/flag_save_completed.dat"
+rm "$mark"; ln -s players.dat "$mark"; odd "보통 파일이 아닌 것이 든 세이브: flag_save_completed.dat" "a mark that is a link to a core file"
+mv "$mark" "$save/done"; ln -s done "$mark"; odd "보통 파일이 아닌" "a mark that is a link to the real one"
+rm "$mark"; ln -s nowhere "$mark"; odd "보통 파일이 아닌" "a mark that is a broken link"
+rm "$mark"; mkfifo "$mark"; odd "보통 파일이 아닌" "a mark that is a pipe"
+rm "$mark"; mkdir "$mark"; odd "보통 파일이 아닌" "a mark that is a folder"
+rm "$mark"; ln "$save/retired.dat" "$mark"; odd "같은 파일" "a mark that is a core file by another name"
+ln -s players.dat "$save/flag_save_started.dat"; odd "보통 파일이 아닌" "a first mark that is a link"
+mkdir "$save/flag_save_started.dat"; odd "보통 파일이 아닌" "a first mark that is a folder"
+: > "$save/flag_save_started.dat"; odd "저장이 끝나지 않은" "both marks"
+rm "$save/teams.dat"; ln -s players.dat "$save/teams.dat"; touch "$mark"; odd "보통 파일이 아닌" "a core file that is a link"
+ln -s ../players.dat "$save/news/l"; odd "보통 파일이 아닌 것이 든 세이브: news/l" "a link further down"
+for part in "${core[@]}"; do touch -t 203001010000 "$save/$part.dat"; odd "완료 표시 뒤에 바뀐" "$part changed after the mark"; done
+touch -t 203001010000 "$mark"; odd "미래" "a mark from the future"
+touch -r "$save/retired.dat" "$mark"; for part in "${core[@]}"; do touch -r "$mark" "$save/$part.dat"; done; saves || fail "the same time is no change"
 ln -s a.lg "$all/l.lg"; if saves; then fail "a save that is a link"; fi
 
 # The saves before and after: what is gone, moved, damaged, saved on purpose or new.
@@ -102,12 +119,22 @@ differs "바뀜: a.lg (world.dat)"
 # A new save beside the old ones is fine, also when it is not named; one that is not finished is not.
 kept; fill "$all/n.lg" 1; same; [[ $(cat "$root/said") == "새 세이브: n.lg" ]] || fail "$(cat "$root/said")"; rm "$all/n.lg/teams.dat"; differs "핵심 파일이 없거나 빈 세이브: teams.dat: n.lg"
 kept; fill "$all/n.lg" 1; rm -r "$save"; differs "기존 세이브가 없어짐: a.lg"   # new and gone at once
+# The game makes a folder with an empty temp when it leaves the start screen. Nothing more may be in it,
+# and it is no excuse for a save that was there.
+kept; mkdir -p "$all/n.lg/temp"; same; [[ $(cat "$root/said") == "빈 세이브 폴더가 생김: n.lg" ]] || fail "$(cat "$root/said")"; saves || fail "an empty save folder"
+echo x > "$all/n.lg/temp/x"; differs "저장이 끝나지 않은 세이브: n.lg"; if saves; then fail "a file in temp"; fi
+rm "$all/n.lg/temp/x"; mkdir "$all/n.lg/news"; differs "저장이 끝나지 않은 세이브: n.lg"
+kept; mkdir -p "$all/n.lg/temp"; rm -r "$save"; mkdir -p "$save/temp"; differs "다른 것이 생김: a.lg"
+kept; mkdir "$all/n.lg"; ln -s ../a.lg "$all/n.lg/temp"; differs "저장이 끝나지 않은 세이브: n.lg"   # a link in the place of temp
+kept; find "$save" -type f -delete; rm -r "$save/news"; differs "저장하지 않은 세이브가 바뀜: a.lg"
 # Saved on purpose: only the one that was named, and only if it is whole.
 kept; sleep 0.01; fill "$save" 2; differs "저장하지 않은 세이브가 바뀜: a.lg"; same a.lg
 named() { local said; if said=$(python3 -I tests/live/box.py compare "$work" a.lg 2>&1); then fail "not noticed: $1"; fi; [[ "$said" == *"$1"* ]] || fail "$said"; }
 rm "$save/retired.dat"; named "핵심 파일이 없거나 빈 세이브: retired.dat: a.lg"
+kept; find "$save" -type f -delete; rm -r "$save/news"; named "저장이 끝나지 않은 세이브: a.lg"
 kept; named "저장되지 않음: a.lg"; rm -r "$save"; named "저장했다는 세이브가 없음: a.lg"
 kept; sleep 0.01; fill "$save" 2; touch "$save/flag_save_started.dat"; named "저장이 끝나지 않은"
+kept; sleep 0.01; fill "$save" 2; rm "$save/flag_save_completed.dat"; ln -s world.dat "$save/flag_save_completed.dat"; named "보통 파일이 아닌 것이 든 세이브: flag_save_completed.dat: a.lg"
 
 # isolated.sh around a pretend game: how it ended is told apart, and a bad end closes the clone.
 run() { bash tests/studio/live/isolated.sh "$@" 2>&1; }
