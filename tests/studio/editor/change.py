@@ -1,15 +1,20 @@
 """Mock test of the design in plan/02-pipeline/first-edits.txt for speed and work ethic.
 
-Everything here is a model: a pretend game made of dictionaries. Nothing reads or
-writes the real game, and no product code exists yet. The test fixes which cases the
-real implementation must refuse, undo or report.
+Everything here is a model: a pretend game, a pretend journal and a pretend backup.
+Nothing reads or writes the real game, and no product code exists yet. The test fixes
+which cases the real implementation must refuse, undo or report. What makes a backup
+usable is tested with real files in backup.py.
 """
 import copy
+import hashlib
+import json
 
 BUILD = "27.6.90"
 # New values: the range of the game's own edit screen without 0, whose meaning is unknown.
 # Recovery never uses it: an original value may be above it (work ethic 232 was seen).
 FIELDS = {"스피드": (1, 250, True), "성실성": (1, 200, False)}
+UNFINISHED = ("쓰는 중", "확인 필요")
+PERSON = ("이름", "생년월일")
 
 
 class Refused(Exception):
@@ -20,6 +25,14 @@ class Lost(Exception):
     """The connection ended; what the game did is unknown."""
 
 
+class Crash(Exception):
+    """Our program ended here; only the journal on disk is left."""
+
+
+def frozen(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
 def valuation(player):
     """Stands for recalculate_all_values: depends on speed, but also on other things."""
     return player["스피드"] * 3 + player["성적"]
@@ -27,10 +40,11 @@ def valuation(player):
 
 class Game:
     def __init__(self):
-        self.build, self.save, self.day, self.still, self.trouble = BUILD, "양키스", 1, True, None
-        self.backup = True
-        self.players = {7: {"이름": "가", "스피드": 120, "성실성": 232, "성적": 40, "연봉": 5},
-                        8: {"이름": "나", "스피드": 60, "성실성": 90, "성적": 10, "연봉": 3}}
+        self.build, self.session, self.day, self.still, self.trouble = BUILD, 1, 1, True, None
+        self.save = {"폴더": "새 게임.lg", "리그": 1, "구단": 10}
+        self.players = {
+            7: {"이름": "가", "생년월일": 19950102, "스피드": 120, "성실성": 232, "성적": 40, "연봉": 5},
+            8: {"이름": "나", "생년월일": 19991231, "스피드": 60, "성실성": 90, "성적": 10, "연봉": 3}}
         for player in self.players.values():
             player["평가"] = valuation(player)
         self.writes = 0
@@ -38,8 +52,8 @@ class Game:
     def write(self, who, field, value):
         self.writes += 1
         trouble, self.trouble = self.trouble, None
-        if trouble == "lost before":
-            raise Lost
+        if trouble in ("lost before", "crash before"):
+            raise Lost if trouble == "lost before" else Crash
         if trouble != "ignored":
             self.players[who][field] = value
         if trouble == "neighbour":
@@ -51,113 +65,229 @@ class Game:
             raise Lost
         if FIELDS[field][2] and trouble != "no recalculation":
             self.players[who]["평가"] = valuation(self.players[who])
+        if trouble == "crash after":
+            raise Crash
+
+
+class Journal:
+    """Lines on disk, each with a checksum; the last line of a job counts."""
+
+    def __init__(self):
+        self.lines, self.mode, self.on_write = [], None, lambda: None
+
+    def put(self, job):
+        text = frozen(job)
+        if self.mode == "fails":
+            raise Refused("복구 기록 실패")
+        if self.mode != "forgets":
+            self.lines.append((text, hashlib.sha256(text.encode()).hexdigest()))
+        self.on_write()
+        if self.jobs().get(job["작업"]) != json.loads(text):
+            raise Refused("복구 기록 실패")
+
+    def jobs(self):
+        found = {}
+        for text, checksum in self.lines:
+            if hashlib.sha256(text.encode()).hexdigest() != checksum:
+                raise Refused("복구 기록 손상")
+            job = json.loads(text)
+            found[job["작업"]] = job
+        return found
+
+
+class Backup:
+    def __init__(self, game):
+        self.save, self.session, self.day, self.whole = dict(game.save), game.session, game.day, True
+
+    def problem(self, game):
+        if not self.whole:
+            return "세이브 사본 손상"
+        if self.save != game.save:
+            return "다른 세이브의 사본"
+        if (self.session, self.day) != (game.session, game.day):
+            return "오래된 세이브 사본"
+        return None
 
 
 class Editor:
-    def __init__(self, game):
-        self.game, self.journal, self.journal_works = game, [], True
+    def __init__(self, game, journal=None):
+        self.game, self.journal = game, journal or Journal()
+        self.backup, self.approved, self.count = Backup(game), {}, 0
 
-    def check_place(self, plan):
-        """Is this the save, the player and the moment the user looked at?"""
-        game = self.game
-        if game.build != BUILD:
-            raise Refused("빌드")
-        if game.save != plan["세이브"]:
-            raise Refused("세이브")
-        if not game.still:
-            raise Refused("진행 중이거나 알 수 없음")
-        if game.players.get(plan["번호"], {}).get("이름") != plan["이름"]:
-            raise Refused("선수")
+    # What the user sees and agrees to. The editor keeps its own copy to compare with.
+
+    def offer(self, request):
+        self.count += 1
+        request = {**request, "요청": self.count, "빌드": self.game.build, "세이브": self.game.save,
+                   "세션": self.game.session, "날짜": self.game.day,
+                   "직전": self.game.players[request["번호"]]}
+        self.approved[self.count] = frozen(request)
+        return json.loads(frozen(request))
 
     def preview(self, who, field, value):
-        low, high, _ = FIELDS[field]
-        if type(value) is not int or not low <= value <= high:
-            raise Refused("범위")
+        self.check_range(field, value)
         player = self.game.players[who]
         if player[field] == value:
             raise Refused("같은 값")
-        return {"세이브": self.game.save, "날짜": self.game.day, "번호": who, "이름": player["이름"],
-                "필드": field, "새 값": value, "이전": copy.deepcopy(player)}
+        return self.offer({"종류": "적용", "번호": who, "필드": field, "쓸 값": value,
+                           "선수": {key: player[key] for key in PERSON}})
 
-    def apply(self, plan):
-        if any(entry["상태"] in ("쓰는 중", "확인 필요") for entry in self.journal):
-            raise Refused("끝나지 않은 작업")
-        self.check_place(plan)
-        if self.game.day != plan["날짜"] or self.game.players[plan["번호"]] != plan["이전"]:
+    def preview_undo(self, number):
+        job = self.job(number, "적용")
+        if job["번호"] not in self.game.players:
+            raise Refused("선수")
+        return self.offer({"종류": "복구", "작업": number, "번호": job["번호"], "필드": job["필드"],
+                           "쓸 값": job["원래 값"], "선수": job["선수"],
+                           "지난 날": self.game.day - job["날짜"]})
+
+    def accept(self, shown, kind):
+        """The request as it was approved, once; anything else needs a new preview."""
+        kept = self.approved.pop(shown.get("요청"), None)
+        if kept is None:
+            raise Refused("승인한 요청이 아님")
+        if frozen(shown) != kept or shown["종류"] != kind:
+            raise Refused("승인한 요청과 다름")
+        return json.loads(kept)
+
+    # Checks. Applying and undoing pass the same ones.
+
+    @staticmethod
+    def check_range(field, value):
+        low, high, _ = FIELDS[field]
+        if type(value) is not int or not low <= value <= high:
+            raise Refused("범위")
+
+    def check_place(self, wanted, save):
+        game = self.game
+        if game.build != BUILD or wanted["빌드"] != BUILD:
+            raise Refused("빌드")
+        if game.save != save:
+            raise Refused("세이브")
+        if not game.still:
+            raise Refused("진행 중이거나 알 수 없음")
+        player = game.players.get(wanted["번호"])
+        if player is None or {key: player[key] for key in PERSON} != wanted["선수"]:
+            raise Refused("선수")
+        return player
+
+    def check_moment(self, request):
+        """The save, the player and the values are still the ones of the preview."""
+        player = self.check_place(request, request["세이브"])
+        if self.game.session != request["세션"]:
+            raise Refused("세이브를 다시 불러옴")
+        if self.game.day != request["날짜"] or player != request["직전"]:
             raise Refused("미리보기 뒤에 바뀜")
-        if not self.game.backup:
-            raise Refused("세이브 사본 없음")
-        if not self.journal_works:
-            raise Refused("복구 기록 실패")
-        entry = {**copy.deepcopy(plan), "상태": "쓰는 중"}
-        self.journal.append(entry)
-        return self.put(entry, plan["새 값"], "적용", "이전 값으로 되돌림")
 
-    def undo(self, entry, date_confirmed=False):
-        if entry["상태"] != "적용":
-            raise Refused("복구할 상태가 아님")
-        self.check_place(entry)
-        now = self.game.players[entry["번호"]][entry["필드"]]
-        if now == entry["이전"][entry["필드"]]:
-            entry["상태"] = "이미 원래 값"
-            return entry["상태"]
-        if now != entry["새 값"]:
+    def check_before_write(self, request):
+        self.check_moment(request)
+        if any(job["상태"] in UNFINISHED for job in self.journal.jobs().values()):
+            raise Refused("끝나지 않은 작업")
+        problem = "세이브 사본 없음" if self.backup is None else self.backup.problem(self.game)
+        if problem:
+            raise Refused(problem)
+
+    def job(self, number, state):
+        job = self.journal.jobs().get(number)
+        if job is None or job["상태"] != state:
+            raise Refused("작업의 상태")
+        return job
+
+    # Writing.
+
+    def apply(self, shown):
+        request = self.accept(shown, "적용")
+        self.check_before_write(request)
+        self.check_range(request["필드"], request["쓸 값"])
+        number = max(self.journal.jobs(), default=0) + 1
+        return self.put({**request, "작업": number, "원래 값": request["직전"][request["필드"]],
+                         "적용 값": request["쓸 값"]}, "적용", "되돌림")
+
+    def undo(self, shown):
+        request = self.accept(shown, "복구")
+        job = self.job(request["작업"], "적용")
+        self.check_place(request, job["세이브"])
+        self.check_moment(request)
+        now = request["직전"][job["필드"]]
+        if now == job["원래 값"]:
+            # Nothing to write, so neither a backup nor the journal is needed. The job
+            # stays as it is: a newer copy of the save may still hold the applied value.
+            return "이미 원래 값"
+        if now != job["적용 값"]:
             raise Refused("다른 변경이 있음")
-        if self.game.day != entry["날짜"] and not date_confirmed:
-            raise Refused("날짜가 지남")
-        entry["상태"] = "쓰는 중"
-        # No range check: the original goes back exactly as it was.
-        return self.put(entry, entry["이전"][entry["필드"]], "복구", "적용")
+        self.check_before_write(request)
+        # No range check: the original goes back exactly as it was recorded.
+        if request["쓸 값"] != job["원래 값"]:
+            raise Refused("승인한 요청과 다름")
+        return self.put({**job, **{key: request[key] for key in ("세션", "날짜", "직전", "쓸 값")}},
+                        "복구", "적용")
 
-    def put(self, entry, value, done, undone):
-        """Write one value and look at the whole record; on trouble put the old one back."""
-        who, field = entry["번호"], entry["필드"]
-        before = copy.deepcopy(self.game.players[who])
+    def put(self, job, done, undone):
+        """Record, look once more, write one value, look at the whole record."""
+        job = {**job, "상태": "쓰는 중", "성공": done, "실패": undone}
+        self.journal.put(job)
         try:
-            self.game.write(who, field, value)
-            if self.matches(who, field, value, before):
-                entry["상태"] = done
-                return done
+            self.check_moment(job)
+        except Refused:
+            self.finish(job, undone)
+            raise
+        who, field, before = job["번호"], job["필드"], job["직전"]
+        try:
+            self.game.write(who, field, job["쓸 값"])
+            if self.matches(job):
+                return self.finish(job, done)
             self.game.write(who, field, before[field])
         except Lost:
-            entry["상태"] = "확인 필요"
-            return entry["상태"]
-        entry["상태"] = undone if self.game.players[who] == before else "확인 필요"
-        return entry["상태"]
+            return self.finish(job, "확인 필요")
+        return self.finish(job, undone if self.game.players[who] == before else "확인 필요")
 
-    def matches(self, who, field, value, before):
-        expected = {**before, field: value}
-        if FIELDS[field][2]:
+    def finish(self, job, state):
+        try:
+            self.journal.put({**job, "상태": state})
+            return state
+        except Refused:
+            return "확인 필요"  # The disk still says 쓰는 중, which blocks all writing.
+
+    def matches(self, job):
+        expected = {**job["직전"], job["필드"]: job["쓸 값"]}
+        if FIELDS[job["필드"]][2]:
             expected["평가"] = valuation(expected)
-        return self.game.players[who] == expected
+        return self.game.players[job["번호"]] == expected
 
-    def look_again(self, entry):
-        """After a lost connection: read only, and unlock only what is certain."""
-        if entry["상태"] != "확인 필요":
-            raise Refused("확인할 것이 없음")
-        self.check_place(entry)
-        before, who = entry["이전"], entry["번호"]
-        if self.game.players[who] == before:
-            entry["상태"] = "이전 값으로 되돌림"
-        elif self.matches(who, entry["필드"], entry["새 값"], before):
-            entry["상태"] = "적용"
-        return entry["상태"]
+    def look_again(self, number):
+        """After a lost connection or a crash: read only, and settle only what is certain."""
+        job = self.journal.jobs().get(number)
+        if job is None or job["상태"] not in UNFINISHED:
+            raise Refused("작업의 상태")
+        player = self.check_place(job, job["세이브"])
+        if self.game.day != job["날짜"]:
+            return self.finish(job, "확인 필요")
+        if player == job["직전"]:
+            return self.finish(job, job["실패"])
+        return self.finish(job, job["성공"] if self.matches(job) else "확인 필요")
 
 
-def refused(reason, action, *arguments, game=None):
-    writes = game.writes if game else 0
+def refused(reason, action, *arguments, game):
+    writes, players = game.writes, copy.deepcopy(game.players)
     try:
         action(*arguments)
     except Refused as error:
         assert str(error) == reason, (str(error), reason)
-        assert not game or game.writes == writes, "refused after writing"
+        assert game.writes == writes and game.players == players, "refused after writing"
         return
     raise AssertionError(f"not refused: {reason}")
 
 
-def start():
+def start(applied=None):
+    """A new game and editor; with applied, one job (player 7, field, value) is done."""
     game = Game()
-    return game, Editor(game)
+    editor = Editor(game)
+    if applied:
+        assert editor.apply(editor.preview(7, *applied)) == "적용"
+    return game, editor
+
+
+def state(editor, number=1):
+    return editor.journal.jobs()[number]["상태"]
 
 
 def test_values():
@@ -171,97 +301,186 @@ def test_values():
     original = copy.deepcopy(game.players)
     assert editor.apply(editor.preview(7, "스피드", 200)) == "적용"
     assert game.players[7]["평가"] == 640 and game.players[8] == original[8]
-    assert editor.undo(editor.journal[0]) == "복구" and game.players == original
-    refused("복구할 상태가 아님", editor.undo, editor.journal[0], game=game)
+    assert editor.undo(editor.preview_undo(1)) == "복구" and game.players == original
+    refused("작업의 상태", editor.preview_undo, 1, game=game)
 
     # Work ethic: 232 is above what may be entered and still returns unchanged.
-    assert editor.apply(editor.preview(7, "성실성", 200)) == "적용"
+    assert editor.apply(editor.preview(7, "성실성", 100)) == "적용"
     assert game.players[7]["평가"] == original[7]["평가"]
-    assert editor.undo(editor.journal[1]) == "복구" and game.players[7]["성실성"] == 232
+    assert editor.undo(editor.preview_undo(2)) == "복구" and game.players == original
+
+
+def test_reported_faults():
+    """The four cases the team lead reproduced in the first version (instruction 009)."""
+    # A. The backup is gone before the undo.
+    game, editor = start(("성실성", 100))
+    shown, editor.backup = editor.preview_undo(1), None
+    refused("세이브 사본 없음", editor.undo, shown, game=game)
+    # B. The journal cannot be written, or says it was and was not.
+    for mode in ("fails", "forgets"):
+        game, editor = start(("성실성", 100))
+        shown, editor.journal.mode = editor.preview_undo(1), mode
+        refused("복구 기록 실패", editor.undo, shown, game=game)
+        assert state(editor) == "적용"
+    # C. Another job is not settled.
+    game, editor = start(("성실성", 100))
+    shown, other = editor.preview_undo(1), editor.preview(8, "성실성", 100)
+    game.trouble = "lost before"
+    assert editor.apply(other) == "확인 필요"
+    refused("끝나지 않은 작업", editor.undo, shown, game=game)
+    # D. The value is changed after the preview, in the shown copy or in the editor's too.
+    game, editor = start()
+    shown = editor.preview(7, "성실성", 100)
+    shown["쓸 값"] = 255
+    refused("승인한 요청과 다름", editor.apply, shown, game=game)
+    shown = editor.preview(7, "성실성", 100)
+    shown["쓸 값"] = 255
+    editor.approved[shown["요청"]] = frozen(shown)
+    refused("범위", editor.apply, shown, game=game)
+
+
+def test_approval():
+    for change in ({"쓸 값": 101}, {"번호": 8}, {"필드": "스피드"}, {"종류": "복구"}, {"추가": 1}):
+        game, editor = start()
+        shown = editor.preview(7, "성실성", 100)
+        refused("승인한 요청과 다름", editor.apply, {**shown, **change}, game=game)
+        refused("승인한 요청이 아님", editor.apply, shown, game=game)  # Needs a new preview.
+    game, editor = start()
+    shown = editor.preview(7, "성실성", 100)
+    refused("승인한 요청이 아님", Editor(game).apply, shown, game=game)
+    assert editor.apply(shown) == "적용"
+    refused("승인한 요청이 아님", editor.apply, shown, game=game)
+    shown = editor.preview_undo(1)
+    refused("승인한 요청과 다름", editor.undo, {**shown, "쓸 값": 231}, game=game)
+    refused("승인한 요청과 다름", editor.apply, editor.preview_undo(1), game=game)
 
 
 def test_refusals():
-    changes = {
-        "빌드": lambda game: setattr(game, "build", "27.6.91"),
-        "세이브": lambda game: setattr(game, "save", "다른 세이브"),
-        "진행 중이거나 알 수 없음": lambda game: setattr(game, "still", False),
-        "선수": lambda game: game.players[7].update(이름="다"),
-        "세이브 사본 없음": lambda game: setattr(game, "backup", False),
-    }
-    for reason, change in changes.items():
-        game, editor = start()
-        plan = editor.preview(7, "스피드", 200)
-        change(game)
-        refused(reason, editor.apply, plan, game=game)
-        assert editor.journal == []
-    for change in (lambda game: game.players[7].update(스피드=121),
-                   lambda game: game.players[7].update(성적=41),
-                   lambda game: setattr(game, "day", 2)):
-        game, editor = start()
-        plan = editor.preview(7, "스피드", 200)
-        change(game)
-        refused("미리보기 뒤에 바뀜", editor.apply, plan, game=game)
-    game, editor = start()
-    editor.journal_works = False
-    refused("복구 기록 실패", editor.apply, editor.preview(7, "스피드", 200), game=game)
+    """Applying and undoing refuse the same things."""
+    def set_(**values):
+        return lambda game, editor: [setattr(game, key, value) for key, value in values.items()]
+
+    def player(**values):
+        return lambda game, editor: game.players[7].update(values)
+
+    def backup(**values):
+        return lambda game, editor: [setattr(editor.backup, k, v) for k, v in values.items()]
+
+    def spoil(game, editor):
+        editor.journal.lines.append(("{}", "0"))
+
+    cases = (
+        ("빌드", set_(build="27.6.91")), ("진행 중이거나 알 수 없음", set_(still=False)),
+        ("세이브", set_(save={"폴더": "다른.lg", "리그": 1, "구단": 10})),
+        # The same folder name with another club in it.
+        ("세이브", set_(save={"폴더": "새 게임.lg", "리그": 1, "구단": 11})),
+        ("세이브를 다시 불러옴", set_(session=2)), ("미리보기 뒤에 바뀜", set_(day=2)),
+        ("선수", player(이름="다")), ("선수", player(생년월일=19950103)),
+        ("선수", lambda game, editor: game.players.pop(7)),
+        ("미리보기 뒤에 바뀜", player(성적=41)), ("미리보기 뒤에 바뀜", player(성실성=99)),
+        ("세이브 사본 없음", lambda game, editor: setattr(editor, "backup", None)),
+        ("세이브 사본 손상", backup(whole=False)), ("오래된 세이브 사본", backup(session=0)),
+        ("오래된 세이브 사본", backup(day=0)), ("다른 세이브의 사본", backup(save={})),
+        ("복구 기록 실패", lambda game, editor: setattr(editor.journal, "mode", "fails")),
+        ("복구 기록 손상", spoil))
+    for reason, change in cases:
+        for undoing in (False, True):
+            game, editor = start(("성실성", 100) if undoing else None)
+            shown = editor.preview_undo(1) if undoing else editor.preview(7, "성실성", 100)
+            change(game, editor)
+            refused(reason, editor.undo if undoing else editor.apply, shown, game=game)
+
+    # Something moves while the journal is being written: the last look finds it.
+    for undoing in (False, True):
+        game, editor = start(("성실성", 100) if undoing else None)
+        shown = editor.preview_undo(1) if undoing else editor.preview(7, "성실성", 100)
+        editor.journal.on_write = lambda: setattr(game, "still", False)
+        refused("진행 중이거나 알 수 없음", editor.undo if undoing else editor.apply, shown, game=game)
+        assert state(editor) == ("적용" if undoing else "되돌림")
 
 
 def test_failures():
     for trouble in ("ignored", "neighbour", "no recalculation", "stuck"):
         game, editor = start()
         before = copy.deepcopy(game.players)
-        plan = editor.preview(7, "스피드", 200)
+        shown = editor.preview(7, "스피드", 200)
         game.trouble = trouble
-        result = editor.apply(plan)
+        result = editor.apply(shown)
         if trouble in ("neighbour", "stuck"):
             # The value could not be put back, or something else moved: stop all writing.
             assert result == "확인 필요" and game.players != before
-            assert editor.look_again(editor.journal[0]) == "확인 필요"
+            assert editor.look_again(1) == "확인 필요"
             refused("끝나지 않은 작업", editor.apply, editor.preview(8, "성실성", 100), game=game)
         else:
-            assert result == "이전 값으로 되돌림" and game.players == before, trouble
+            assert result == "되돌림" and game.players == before, trouble
 
-    for trouble, found in (("lost before", "이전 값으로 되돌림"), ("lost after", "확인 필요")):
+    # The connection or our program ends around the write. A new editor knows only the journal.
+    for trouble, field, found in (
+            ("lost before", "성실성", "되돌림"), ("lost after", "성실성", "적용"),
+            ("crash before", "성실성", "되돌림"), ("crash after", "성실성", "적용"),
+            ("crash after", "스피드", "적용"),
+            # Speed arrived but its valuation did not: that is not called applied.
+            ("lost after", "스피드", "확인 필요")):
         game, editor = start()
-        plan = editor.preview(7, "스피드", 200)
+        original, shown = game.players[7][field], editor.preview(7, field, 99)
         game.trouble = trouble
-        assert editor.apply(plan) == "확인 필요"
-        refused("끝나지 않은 작업", editor.apply, plan, game=game)
+        try:
+            assert editor.apply(shown) == "확인 필요" and trouble.startswith("lost")
+        except Crash:
+            assert trouble.startswith("crash")
+        again = Editor(game, editor.journal)
+        refused("끝나지 않은 작업", again.apply, again.preview(8, "성실성", 100), game=game)
         writes = game.writes
-        assert editor.look_again(editor.journal[0]) == found and game.writes == writes
-    # Speed arrived but its valuation did not, so it is not called applied. Work ethic has none.
-    game, editor = start()
-    plan = editor.preview(7, "성실성", 100)
-    game.trouble = "lost after"
-    assert editor.apply(plan) == "확인 필요" and editor.look_again(editor.journal[0]) == "적용"
-    assert editor.undo(editor.journal[0]) == "복구" and game.players[7]["성실성"] == 232
+        assert again.look_again(1) == found and game.writes == writes, trouble
+        if found == "적용":
+            assert again.undo(again.preview_undo(1)) == "복구"
+            assert game.players[7][field] == original
 
-    # A failed recovery leaves the applied value, not something in between.
+    # Undoing can fail in the same ways and never ends in between.
+    for trouble, result, found in (("ignored", "적용", None), ("lost before", "확인 필요", "적용"),
+                                   ("lost after", "확인 필요", "복구")):
+        game, editor = start(("성실성", 100))
+        shown = editor.preview_undo(1)
+        game.trouble = trouble
+        assert editor.undo(shown) == result
+        assert found is None or editor.look_again(1) == found
+        assert game.players[7]["성실성"] == (232 if found == "복구" else 100)
+
+    # The value was written but the journal could not say so: treated as not settled.
     game, editor = start()
-    editor.apply(editor.preview(7, "스피드", 200))
-    game.trouble = "ignored"
-    assert editor.undo(editor.journal[0]) == "적용" and game.players[7]["스피드"] == 200
+    shown = editor.preview(7, "성실성", 100)
+    editor.journal.on_write = lambda: setattr(editor.journal, "mode", "fails")
+    assert editor.apply(shown) == "확인 필요" and state(editor) == "쓰는 중"
 
 
 def test_later():
-    # Saved, restarted and advanced: the game itself may have changed the value since.
-    game, editor = start()
-    editor.apply(editor.preview(7, "성실성", 100))
-    again = Editor(copy.deepcopy(game))
-    again.journal = copy.deepcopy(editor.journal)
-    again.game.day = 30
-    again.game.players[7]["성적"] = 90
-    refused("날짜가 지남", again.undo, again.journal[0], game=again.game)
-    assert again.undo(again.journal[0], True) == "복구" and again.game.players[7]["성실성"] == 232
-    assert again.game.players[7]["성적"] == 90
+    # Saved, restarted and advanced: another session needs another backup.
+    game, editor = start(("성실성", 100))
+    game.session, game.day = 2, 30
+    game.players[7]["성적"] = 90
+    again = Editor(game, editor.journal)
+    again.backup = editor.backup
+    refused("오래된 세이브 사본", again.undo, again.preview_undo(1), game=game)
+    again.backup = Backup(game)
+    shown = again.preview_undo(1)
+    assert shown["지난 날"] == 29  # The user is told that the days in between stay as they are.
+    assert again.undo(shown) == "복구" and game.players[7]["성실성"] == 232
+    assert game.players[7]["성적"] == 90
 
+    # The game changed the value itself: its change is not overwritten.
+    game, editor = start(("성실성", 100))
     game.players[7]["성실성"] = 101
-    refused("다른 변경이 있음", editor.undo, editor.journal[0], True, game=game)
-    # An older copy of the save was opened: nothing to undo and nothing is written.
+    refused("다른 변경이 있음", editor.undo, editor.preview_undo(1), game=game)
+
+    # Already the original value (an older copy was opened): nothing is written, so this
+    # works without a backup and a journal. It is no success of a recovery.
     game.players[7]["성실성"], writes = 232, game.writes
-    assert editor.undo(editor.journal[0]) == "이미 원래 값" and game.writes == writes
+    editor.backup, editor.journal.mode = None, "fails"
+    assert editor.undo(editor.preview_undo(1)) == "이미 원래 값" and game.writes == writes
+    assert state(editor) == "적용"
 
 
-for test in (test_values, test_refusals, test_failures, test_later):
+for test in (test_values, test_reported_faults, test_approval, test_refusals, test_failures,
+             test_later):
     test()
 print("editor change design (model only): ok")
