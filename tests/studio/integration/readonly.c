@@ -339,7 +339,8 @@ static void test_malformed(void)
         {5, 2, STUDIO_READONLY_BAD_VERSION}, /* no stats */
         {5, 3, STUDIO_READONLY_BAD_VERSION}, /* no team name */
         {5, 4, STUDIO_READONLY_BAD_VERSION}, /* no fields */
-        {5, 6, STUDIO_READONLY_BAD_VERSION},
+        {5, 5, STUDIO_READONLY_BAD_VERSION}, /* fewer fields */
+        {5, 7, STUDIO_READONLY_BAD_VERSION},
         {7, 0, STUDIO_READONLY_BAD_COMMAND},
         {7, 5, STUDIO_READONLY_BAD_COMMAND},
         {7, STUDIO_READONLY_FIELDS, STUDIO_READONLY_BAD_LENGTH},
@@ -758,7 +759,7 @@ static void test_fields(void)
         CHECK(mock.fields_calls == 1 && mock.context_calls == 2 && mock.player_calls == 0);
         all += fields.count;
     }
-    CHECK(all == 53);
+    CHECK(all == 74);
     CHECK(studio_readonly_fields(0, &count) == NULL && count == 0);
     CHECK(studio_readonly_fields(5, &count) == NULL && count == 0);
 
