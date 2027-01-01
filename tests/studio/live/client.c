@@ -58,8 +58,9 @@ int main(int argc, char **argv)
     printf("status code %d\n", (int)reply.code);
     if (reply.code != STUDIO_READONLY_OK)
         return 1;
-    printf("organization %d team %d date %u\n", (int)reply.identity.organization_id,
-           (int)reply.identity.team_id, (unsigned)reply.identity.date);
+    printf("organization %d team %d date %u generation %llx\n", (int)reply.identity.organization_id,
+           (int)reply.identity.team_id, (unsigned)reply.identity.date,
+           (unsigned long long)reply.identity.generation);
     request = (StudioReadonlyRequest){.command = STUDIO_READONLY_ROSTER,
         .identity = reply.identity, .limit = STUDIO_READONLY_MAX_ROWS};
     if (!studio_client_ask(argv[1], &request, &reply)) {
