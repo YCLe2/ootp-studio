@@ -1807,6 +1807,7 @@ final class TestWindow: NSWindow {
     league.mockLeague = .second
     show(model, "league-second-dark", width: 1180, height: 780, dark: true, editor: league)
     league.mockLeague = .off
+    league.mockLeague = .second
     league.setSplit("520", .overall)
     show(model, "league-change-dark", width: 1180, height: 780, dark: true, editor: league)
     league.mockLeague = .first
