@@ -9,6 +9,8 @@ struct EditSubject: Identifiable, Equatable {
     let birthDate: UInt32
     let hands: String
     var values: [FieldID: Int]
+    /// By name of the ability; none for pitchers, whose two sides count differently.
+    var splits: [String: SplitAbility] = [:]
 }
 
 struct FieldChange: Equatable, Identifiable {
@@ -51,7 +53,9 @@ final class EditModel: ObservableObject {
     /// What the user has typed, also when it is no value. Kept when another player is chosen.
     @Published private var typed: [Int: [FieldID: String]] = [:]
     @Published private(set) var undoing: Int?
-    @Published var selection: Int? { didSet { if selection != oldValue { undoing = nil } } }
+    @Published var selection: Int? {
+        didSet { if selection != oldValue { undoing = nil; clearSplit() } }
+    }
     @Published var search = ""
     @Published var tab = FieldTab.running
     @Published var visibility = Visibility.all
@@ -179,6 +183,61 @@ final class EditModel: ObservableObject {
         }
         typed[selected.id] = nil
         undoing = nil
+    }
+
+    // MARK: Previewing both sides of an ability
+
+    struct SplitEntry: Equatable {
+        let part: SplitAbility.Part
+        let text: String
+    }
+
+    enum SplitState: Equatable {
+        case unavailable(String), empty, refused(String)
+        case preview(SplitAbility.Preview)
+    }
+
+    @Published var splitName = SplitAbility.names[0] { didSet { if splitName != oldValue { clearSplit() } } }
+    /// One at a time: the other three follow from it.
+    @Published private(set) var splitEntry: SplitEntry?
+
+    func clearSplit() { splitEntry = nil }
+    func splitText(_ part: SplitAbility.Part) -> String { splitEntry?.part == part ? splitEntry!.text : "" }
+
+    func setSplit(_ text: String, _ part: SplitAbility.Part) {
+        if !text.isEmpty {
+            splitEntry = SplitEntry(part: part, text: text)
+        } else if splitEntry?.part == part { // a field that is left empty says nothing
+            splitEntry = nil
+        }
+    }
+
+    /// Nil if what was typed is no number. Only digits, and for the ratio one point.
+    var splitAsked: Double? {
+        guard let splitEntry else { return nil }
+        let text = splitEntry.text.trimmingCharacters(in: .whitespaces)
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= (splitEntry.part == .ratio ? 2 : 1), text.utf8.count <= 12,
+              parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
+        return Double(text)
+    }
+
+    /// Nothing of this is ever put into the values, also not the made-up ones.
+    var splitState: SplitState {
+        guard let selected else { return .unavailable("선수를 선택하세요") }
+        guard let now = selected.splits[splitName] else {
+            return .unavailable(selected.position.hasSuffix("투수")
+                ? "투수는 좌우 가중치가 달라 계산하지 않습니다" : "이 선수의 좌우 값이 없습니다")
+        }
+        guard let splitEntry else { return .empty }
+        guard let asked = splitAsked else {
+            return .refused(splitEntry.part == .ratio ? "0보다 큰 숫자만 가능" : "1~600 정수만 가능")
+        }
+        do {
+            return .preview(try now.changing(splitEntry.part, to: asked))
+        } catch {
+            return .refused((error as! SplitAbility.Refusal).text)
+        }
     }
 
     // MARK: Undoing

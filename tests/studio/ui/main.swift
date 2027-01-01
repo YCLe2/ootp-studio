@@ -677,6 +677,100 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     check(editor.selected!.values == start && value(editor, .workEthic) == 232)
 }
 
+/// The same as the model in tests/studio/editor/splits.py, to the last digit of the ratio.
+@MainActor func testSplits() {
+    typealias Part = SplitAbility.Part
+    let parts: [String: Part] = ["overall": .overall, "left": .left, "right": .right, "ratio": .ratio]
+    let reasons: [SplitAbility.Refusal: String] = [
+        .outside: "0이거나 범위 밖의 값", .tooLow: "계산 결과가 범위 밖", .tooHigh: "계산 결과가 범위 밖",
+        .badRatio: "비율이 0 이하이거나 숫자가 아님", .mismatch: "현재 값이 계산식과 맞지 않음",
+        .same: "같은 값", .nothingChanges: "반올림하면 바뀌는 값이 없음",
+        .unexplained: "반올림으로 설명되지 않는 차이"]
+    let path = ProcessInfo.processInfo.environment["OOTP_TEST_SPLITS"]!
+    let lines = try! String(contentsOfFile: path, encoding: .utf8).split(separator: "\n")
+    var calculated = 0, rounded = 0, seen = Set<String>()
+    for line in lines {
+        let cell = line.split(separator: "|").map(String.init)
+        let now = SplitAbility(overall: Int(cell[0])!, left: Int(cell[1])!, right: Int(cell[2])!,
+                               ratio: Double(cell[3])!)
+        do {
+            let shown = try now.changing(parts[cell[4]]!, to: Double(cell[5])!)
+            let wanted = cell[6].split(separator: " ").map { Double($0) }
+            check(wanted == [Double(shown.after.overall), Double(shown.after.left), Double(shown.after.right),
+                             shown.after.ratio, Double(shown.rounding)], String(line))
+            calculated += 1
+            if shown.rounding != 0 { rounded += 1 }
+        } catch {
+            check(reasons[error as! SplitAbility.Refusal] == cell[6], "\(line) \(error)")
+            seen.insert(cell[6])
+        }
+    }
+    check(lines.count > 10000 && calculated > 5000 && rounded > 500 && seen.count >= 5,
+          "\(lines.count) \(calculated) \(rounded) \(seen)")
+}
+
+@MainActor func testSplitPreview() {
+    let editor = openEditor()
+    editor.tab = .batting
+    let before = editor.subjects
+    let now = editor.selected!.splits["파워"]!
+    check(editor.splitState == .empty && editor.selected!.values[FieldID(group: "타격", name: "파워")] == now.overall)
+    func preview() -> SplitAbility? {
+        if case .preview(let shown) = editor.splitState { shown.after } else { nil }
+    }
+    func refusal() -> String? { if case .refused(let why) = editor.splitState { why } else { nil } }
+    editor.setSplit(" 300 ", .overall)
+    check(preview().map { abs($0.overall - 300) <= 1 && $0.ratio == now.ratio } == true)
+    editor.setSplit("310", .left) // takes the place of the other
+    check(editor.splitText(.overall) == "" && preview()?.left == 310 && preview()?.right == now.right)
+    editor.setSplit("", .overall) // says nothing about the left
+    check(editor.splitText(.left) == "310")
+    editor.setSplit("1.1", .ratio)
+    check(preview()?.ratio == 1.1)
+    for bad in ["1.2.3", "-1", "a", ".5", "1,1", "１", "1e3", "nan"] {
+        editor.setSplit(bad, .ratio)
+        check(refusal() == "0보다 큰 숫자만 가능", bad)
+    }
+    for bad in ["300.0", "x", "-3", "9999999999999"] {
+        editor.setSplit(bad, .right)
+        check(refusal() == "1~600 정수만 가능", bad)
+    }
+    for (text, reason) in [("600", SplitAbility.Refusal.tooHigh), ("1", .tooLow), ("0", .outside), ("601", .outside)] {
+        editor.setSplit(text, .overall)
+        check(refusal() == reason.text, text)
+    }
+    check(SplitAbility.Refusal.tooHigh.text.contains("확인하지 못했습니다"))
+    // The sides belong to the overall, but not to the ratio.
+    let odd = SplitAbility(overall: now.overall, left: now.left, right: now.right, ratio: now.ratio * 1.2)
+    check((try? odd.changing(.overall, to: 300)) == nil)
+
+    // It is a preview: nothing to apply, no job, no value changed, no mark at the player.
+    editor.setSplit("300", .overall)
+    check(!editor.canApply && !editor.hasEntries(editor.selected!))
+    editor.applyToMock()
+    check(editor.jobs.isEmpty && editor.subjects == before)
+    editor.setText("300", FieldID(group: "타격", name: "파워")) // still locked in the table
+    check(!editor.hasEntries(editor.selected!))
+    // Never under another ability or another player.
+    editor.splitName = "갭"
+    check(editor.splitEntry == nil)
+    editor.setSplit("300", .overall)
+    editor.step(1)
+    check(editor.splitEntry == nil && editor.splitState == .empty)
+
+    for subject in editor.subjects {
+        editor.selection = subject.id
+        editor.setSplit("250", .overall)
+        if subject.position.hasSuffix("투수") {
+            check(editor.splitState == .unavailable("투수는 좌우 가중치가 달라 계산하지 않습니다"))
+        } else if subject.name == "서한결" {
+            check(refusal() == SplitAbility.Refusal.mismatch.text)
+        } else {
+            check(preview() != nil && subject.splits.count == 5, subject.name)
+        }
+    }
+}
+
 // MARK: Screens and the game
 
 /// The game is asked while the comparison is on screen and at no other time.
@@ -948,6 +1042,23 @@ final class TestWindow: NSWindow {
     editor.chooseFirst()
     editor.tab = .batting
     show(model, "editor-blocked", width: 960, height: 600, dark: true, editor: editor)
+    let other = openEditor()
+    other.tab = .batting
+    show(model, "splits-start", width: 1180, height: 780, editor: other)
+    other.setSplit("300", .overall)
+    for asked in 300..<400 { // the first that cannot be met exactly
+        other.setSplit("\(asked)", .overall)
+        if case .preview(let shown) = other.splitState, shown.rounding != 0 { break }
+    }
+    show(model, "splits-overall", width: 1180, height: 780, editor: other)
+    other.setSplit("420", .left)
+    show(model, "splits-left-dark", width: 1180, height: 780, dark: true, editor: other)
+    other.setSplit("1.0", .ratio)
+    show(model, "splits-ratio-smallest", width: 960, height: 600, editor: other)
+    other.setSplit("590", .overall)
+    show(model, "splits-refused", width: 1180, height: 780, editor: other)
+    other.step(3)
+    show(model, "splits-pitcher", width: 1180, height: 780, editor: other)
     show(model, "editor-no-catalog", width: 960, height: 600, editor: MockPlayers.model(catalog: nil))
 }
 
@@ -968,6 +1079,8 @@ MainActor.assumeIsolated {
     testFinding()
     testEntries()
     testUndoing()
+    testSplits()
+    testSplitPreview()
     testLifecycle()
     testWindows()
     testEditorWindows()

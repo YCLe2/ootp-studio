@@ -201,6 +201,9 @@ struct FieldTable: View {
                 ScrollView {
                     // Not lazy, so that the tab key reaches the fields out of sight.
                     VStack(spacing: 0) {
+                        if model.tab == .batting, model.visibility != .hidden {
+                            SplitSection(model: model, subject: subject)
+                        }
                         ForEach(Array(fields.enumerated()), id: \.element.id) { place, field in
                             if place == 0 || fields[place - 1].id.group != field.id.group {
                                 GroupHeader(name: field.id.group, block: model.commonBlock(field.id.group))
