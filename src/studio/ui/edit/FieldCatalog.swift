@@ -48,6 +48,13 @@ struct EditField: Identifiable, Equatable {
 
     let id: FieldID
     let isHidden: Bool
+    /// Where the game keeps it in a player's record.
+    let place: Int
+    /// Its meaning was confirmed against values that the game exported.
+    let isConfirmed: Bool
+    /// How the game turns the stored value into the shown one; nil if it does not, or if
+    /// nobody has verified how.
+    let formula: ShownFormula?
     let observed: ClosedRange<Int>?
     let support: Support
 
@@ -74,24 +81,36 @@ struct FieldCatalog {
         let places = Dictionary(head.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         guard let group = places["분류"], let name = places["필드"], let open = places["공개 구분"],
               let build = places["검증 빌드"], let seen = places["관찰 범위"],
+              let position = places["위치"], let compared = places["대조 방법"],
               let level = places["확인 수준"] else { return nil }
         var found: [EditField] = []
+        var taken = Set<Int>()
         var known = Set<FieldID>()
         for line in lines.dropFirst() {
             guard line.count == head.count, line[build] == Self.build,
                   ["공개", "숨김"].contains(line[open]) else { return nil }
             let id = FieldID(group: line[group], name: line[name])
-            guard known.insert(id).inserted else { return nil }
+            guard known.insert(id).inserted, line[position].hasPrefix("0x"),
+                  let place = Int(line[position].dropFirst(2), radix: 16),
+                  taken.insert(place).inserted else { return nil }
+            let isConfirmed = line[level] == "확인"
             let support: EditField.Support
-            if line[level] == "확인", let rule = Self.rules[id] {
+            if isConfirmed, let rule = Self.rules[id] {
                 support = .editable(rule)
             } else {
                 support = .blocked(EditField.Block(level: line[level]))
             }
-            found.append(EditField(id: id, isHidden: line[open] == "숨김",
+            found.append(EditField(id: id, isHidden: line[open] == "숨김", place: place,
+                                   isConfirmed: isConfirmed,
+                                   formula: isConfirmed ? ShownFormula(rawValue: line[compared]) : nil,
                                    observed: Self.range(line[seen]), support: support))
         }
         fields = found
+    }
+
+    init?(at url: URL?) {
+        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        self.init(csv: text)
     }
 
     /// Nil if a quoted cell never ends. Line breaks inside a cell are not used.
@@ -123,6 +142,37 @@ struct FieldCatalog {
         let ends = text.split(separator: "~").compactMap { Int($0) }
         return ends.count == 2 && ends[0] <= ends[1] ? ends[0]...ends[1] : nil
     }
+}
+
+/// The game's own conversions to the 20 to 80 scale, as in tests/studio/live/fields.py. They
+/// do not stop at 80. What a scout sees, or another scale, is something else.
+enum ShownFormula: String {
+    case general = "일반식", ability = "능력치식"
+
+    func shown(_ raw: Int) -> Int {
+        switch self {
+        case .general: Self.general(raw)
+        case .ability: Self.ability(raw)
+        }
+    }
+
+    private static func general(_ raw: Int) -> Int {
+        raw == 0 ? 0 : max(20, 20 + 5 * rounded(Double(raw - 1) / (200.0 / 12)))
+    }
+
+    /// 600 is bent into 250, partly in the game's single precision.
+    private static func ability(_ raw: Int) -> Int {
+        guard raw != 0 else { return 0 }
+        let raw = min(raw, 600)
+        let pieces: [(low: Int, high: Int, span: Int, start: Double, end: Double)] = [
+            (1, 150, 149, -65, 10), (150, 300, 150, 10, 60), (300, 350, 50, 60, 75),
+            (350, 400, 50, 75, 100), (400, 500, 100, 100, 200), (500, 601, 100, 200, 250)]
+        let piece = pieces.first { raw < $0.high }!
+        let part = Double(Float(Double(raw - piece.low) / Double(piece.span)))
+        return general(max(1, rounded(Double(Float(piece.end * part)) + (1 - part) * piece.start)))
+    }
+
+    private static func rounded(_ value: Double) -> Int { Int(value < 0 ? value - 0.5 : value + 0.5) }
 }
 
 /// The groups of the catalog as the screen divides them.

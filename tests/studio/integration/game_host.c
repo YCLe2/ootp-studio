@@ -103,6 +103,7 @@ static void reload(void)
 }
 
 static bool flicker;
+static int fields_change_at; /* before the nth copy from now */
 
 /* Takes the place of the system's function, so a test can change a birth date for
  * exactly as long as it is being copied. */
@@ -111,6 +112,8 @@ kern_return_t mach_vm_read_overwrite(vm_map_read_t task, mach_vm_address_t addre
                                      mach_vm_size_t *copied)
 {
     uint8_t *birth = NULL;
+    if (fields_change_at > 0 && --fields_change_at == 0)
+        player[0][0xc2e] = player[0][0xaf] = 77; /* the first and the last of a group */
     for (int i = 0; flicker && i < PLAYERS; i++) {
         const mach_vm_address_t field = (mach_vm_address_t)(uintptr_t)(player[i] + 0x38);
         if (address <= field && field + 4 <= address + size)
@@ -1088,6 +1091,149 @@ static void test_hidden_values(void)
     CHECK(memcmp(&lines, &again, sizeof lines) != 0);
 }
 
+/* One request of the Editor through the real engine. */
+static StudioReadonlyCode fields_of(StudioReadonlyIdentity identity, int32_t id,
+                                    uint32_t birth_date, uint32_t group,
+                                    StudioReadonlyFields *out)
+{
+    const StudioReadonlyProvider provider = studio_game_host_provider(&host);
+    const StudioReadonlyFieldsQuery query = {id, birth_date, group};
+    StudioReadonlyEngine engine;
+    StudioReadonlyCode code;
+    uint8_t response[STUDIO_READONLY_MAX_RESPONSE], request[44] = "OSRQ";
+    const uint32_t words[] = {STUDIO_READONLY_VERSION << 16 | STUDIO_READONLY_FIELDS, 32,
+        (uint32_t)(identity.generation >> 32), (uint32_t)identity.generation,
+        (uint32_t)identity.organization_id, (uint32_t)identity.team_id, identity.date,
+        (uint32_t)id, birth_date, group};
+    for (size_t i = 0; i < 40; i++)
+        request[4 + i] = (uint8_t)(words[i / 4] >> (24 - 8 * (i % 4)));
+    int fd[2];
+    watch();
+    CHECK(studio_readonly_start(&engine, &provider));
+    const size_t size = studio_readonly_handle(&engine, request, sizeof request, response);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+    CHECK(send(fd[1], response, size, 0) == (ssize_t)size);
+    CHECK(studio_readonly_client_fields(fd[0], &identity, &query, &code, out, 0));
+    close(fd[0]);
+    close(fd[1]);
+    return code;
+}
+
+static void test_fields(void)
+{
+    StudioReadonlyFields fields, again;
+    fresh_stats();
+    const StudioReadonlyIdentity id = status().identity;
+    player[0][0xc2e] = 187;
+    player[0][0xab] = 232;
+    put16(player[0], 0xa8c, -2);
+    put16(player[0], 0xa9a, 573);
+    CHECK(fields_of(id, 100, 20000220, STUDIO_READONLY_RUNNING, &fields) ==
+          STUDIO_READONLY_OK);
+    CHECK(fields.player_id == 100 && fields.birth_date == 20000220);
+    CHECK(fields.position == 1 && fields.count == 10);
+    CHECK(fields.values[0].place == 0xc2e && fields.values[0].value == 187);
+    CHECK(fields.values[7].place == 0xab && fields.values[7].value == 232);
+    CHECK(fields_of(id, 100, 20000220, STUDIO_READONLY_HITTING, &fields) ==
+          STUDIO_READONLY_OK);
+    CHECK(fields.values[0].value == -2 && fields.values[2].value == 573);
+
+    /* Nobody who is not on the team, and nobody else under the same number. */
+    static const int32_t others[] = {101, 102, 103, 104, 105, 107, 99, WIDE, INT32_MAX};
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++)
+        CHECK(fields_of(id, others[i], 20000220, 1, &fields) == STUDIO_READONLY_NOT_ON_TEAM);
+    CHECK(fields_of(id, 100, 20000221, 1, &fields) == STUDIO_READONLY_NOT_ON_TEAM);
+    CHECK(fields_of(id, 100, 20000220, 1, &fields) == STUDIO_READONLY_OK);
+
+    /* Nothing else in the record shows, for any group. */
+    for (uint32_t group = 1; group <= 4; group++) {
+        Range used[6 + STUDIO_READONLY_MAX_FIELDS] = {
+            {0x38, 4}, {0x40, 2}, {0x58, 4}, {0xb4, 4}, {0xb8, 1}, {0xcb0, 1}};
+        uint32_t count;
+        const StudioReadonlyField *list = studio_readonly_fields(group, &count);
+        for (uint32_t i = 0; i < count; i++)
+            used[6 + i] = (Range){list[i].place, list[i].size};
+        CHECK(fields_of(id, 100, 20000220, group, &fields) == STUDIO_READONLY_OK);
+        CHECK(disturb(player[0], sizeof player[0], used, 6 + count) >
+              sizeof player[0] - 60);
+        CHECK(fields_of(id, 100, 20000220, group, &again) == STUDIO_READONLY_OK);
+        CHECK(memcmp(&fields, &again, sizeof fields) == 0);
+        for (uint32_t i = 0; i < count; i++) {
+            player[0][list[i].place] ^= 1;
+            CHECK(fields_of(id, 100, 20000220, group, &again) == STUDIO_READONLY_OK);
+            CHECK(again.values[i].value == (fields.values[i].value ^ 1));
+            player[0][list[i].place] ^= 1;
+        }
+    }
+
+    for (int i = 0; i < 4; i++) {
+        fresh_stats();
+        const StudioReadonlyIdentity now_open = status().identity;
+        switch (i) {
+        case 0: wide_table[99] = (void *)8; break;
+        case 1: wide_table[99] = player[6]; break; /* another player's place */
+        case 2: put_pointer(database, 0x28, NULL); break;
+        case 3: wide_table[99] = NULL; break;
+        }
+        CHECK(fields_of(now_open, 100, 20000220, 1, &fields) ==
+              (i == 3 ? STUDIO_READONLY_NOT_ON_TEAM : STUDIO_READONLY_PROVIDER_ERROR));
+    }
+
+    /* Loaded again with everything in the same place, closed, or another club. */
+    fresh_stats();
+    StudioReadonlyIdentity before = status().identity;
+    reload();
+    CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_STALE);
+    before = status().identity;
+    CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_OK);
+    put32(manager, 0x58, KBO_CLUB);
+    CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_DENIED);
+    put32(manager, 0x58, FARM);
+    CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_DENIED);
+    put32(manager, 0x58, CLUB);
+    close_save();
+    CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_DENIED);
+
+    /* Loaded again between the last copy and the answer. */
+    for (int after = 1; after < 12; after++) {
+        fresh_stats();
+        before = status().identity;
+        interrupt = reload;
+        interrupt_after = after;
+        const StudioReadonlyCode code = fields_of(before, 100, 20000220, 1, &fields);
+        CHECK(interrupt == NULL ? code != STUDIO_READONLY_OK : code == STUDIO_READONLY_OK);
+        interrupt = NULL;
+    }
+
+    /* Reading writes nothing. */
+    static uint8_t kept[sizeof player];
+    fresh_stats();
+    before = status().identity;
+    memcpy(kept, player, sizeof kept);
+    for (uint32_t group = 1; group <= 4; group++)
+        CHECK(fields_of(before, 100, 20000220, group, &fields) == STUDIO_READONLY_OK);
+    CHECK(memcmp(kept, player, sizeof kept) == 0);
+}
+
+/* Changed at any point of the reading: all of it is from before, or all from after. */
+static void test_fields_change(void)
+{
+    StudioReadonlyFields fields;
+    bool old = false, new = false;
+    for (int after = 1; !old && after < 1000; after++) { /* until it comes too late */
+        fresh_stats();
+        player[0][0xc2e] = player[0][0xaf] = 33;
+        const StudioReadonlyIdentity before = status().identity;
+        fields_change_at = after;
+        CHECK(fields_of(before, 100, 20000220, 1, &fields) == STUDIO_READONLY_OK);
+        fields_change_at = 0;
+        CHECK(fields.values[0].value == fields.values[9].value);
+        old |= fields.values[0].value == 33;
+        new |= fields.values[0].value == 77;
+    }
+    CHECK(old && new);
+}
+
 static void test_stats_unchanged(void)
 {
     static uint8_t before[sizeof player + sizeof batting + sizeof pitching];
@@ -1135,6 +1281,7 @@ int main(void)
     test_team_name();
     test_other_thread();
     test_known_aba();
+    test_fields_change();
     test_known_half_day();
     test_watch_thread();
     test_unchanged();
@@ -1142,6 +1289,7 @@ int main(void)
     test_stats_change();
     test_hidden_values();
     test_stats_unchanged();
+    test_fields();
     studio_game_host_stop(&host);
     puts("studio game host: ok");
     return 0;

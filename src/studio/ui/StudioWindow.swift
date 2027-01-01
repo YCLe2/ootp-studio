@@ -2,12 +2,13 @@ import SwiftUI
 
 /// A screen of the app. New ones of the Assistant and the Editor are added here.
 enum Screen: String, CaseIterable, Identifiable {
-    case comparePlayers, editPlayer
+    case comparePlayers, readFields, editPlayer
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .comparePlayers: return "선수 비교"
+        case .readFields: return "선수 내부값 (실제)"
         case .editPlayer: return "선수 편집 (모의)"
         }
     }
@@ -15,6 +16,7 @@ enum Screen: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .comparePlayers: return "person.2"
+        case .readFields: return "eye"
         case .editPlayer: return "slider.horizontal.3"
         }
     }
@@ -27,6 +29,7 @@ final class Navigation: ObservableObject {
 
 struct StudioWindow: View {
     @ObservedObject var model: CompareModel
+    @ObservedObject var fields: FieldModel
     @ObservedObject var editor: EditModel
     @ObservedObject var navigation: Navigation
 
@@ -34,23 +37,20 @@ struct StudioWindow: View {
         NavigationSplitView {
             List(selection: $navigation.screen) {
                 Section("Assistant") { link(.comparePlayers) }
-                Section("Editor") { link(.editPlayer) }
+                Section("Editor") {
+                    link(.readFields)
+                    link(.editPlayer)
+                }
             }
             .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 220)
         } detail: {
             VStack(spacing: 0) {
-                if navigation.screen == .editPlayer {
+                switch navigation.screen {
+                case .editPlayer:
                     // Not the status bar: nothing here belongs to the game it speaks of.
                     EditScreen(model: editor)
-                } else {
-                    VStack(spacing: 0) {
-                        StatusBar(model: model)
-                        Divider()
-                        CompareScreen(model: model)
-                    }
-                    // The game is only asked while something on screen needs it.
-                    .onAppear { model.start() }
-                    .onDisappear { model.stop() }
+                case .readFields: GameScreen(model: fields) { FieldScreen(model: fields) }
+                default: GameScreen(model: model) { CompareScreen(model: model) }
                 }
             }
             .navigationTitle(navigation.screen?.title ?? "OOTP Studio")
@@ -63,9 +63,25 @@ struct StudioWindow: View {
     }
 }
 
+/// A screen that needs the game, which is asked only while it is open.
+struct GameScreen<Content: View>: View {
+    let model: GameModel
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            StatusBar(model: model)
+            Divider()
+            content
+        }
+        .onAppear { model.start() }
+        .onDisappear { model.stop() }
+    }
+}
+
 /// Connection, club and day: the same above every screen.
 struct StatusBar: View {
-    @ObservedObject var model: CompareModel
+    @ObservedObject var model: GameModel
 
     var body: some View {
         HStack(spacing: 12) {

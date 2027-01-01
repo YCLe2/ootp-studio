@@ -133,7 +133,7 @@ static StudioReadonlyReply ask(const StudioTeamSnapshot *snapshot,
                                unsigned *player_calls)
 {
     Spy spy = {studio_team_context_provider(snapshot), 0};
-    StudioReadonlyProvider provider = {&spy, spy_context, spy_player, NULL};
+    StudioReadonlyProvider provider = {&spy, spy_context, spy_player, NULL, NULL};
     StudioReadonlyEngine engine;
     StudioReadonlyReply reply;
     int fd[2];

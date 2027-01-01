@@ -17,12 +17,17 @@ struct CompareScreen: View {
                 CompareDetail(model: model)
             }
         } else {
-            unavailable.frame(maxWidth: .infinity, maxHeight: .infinity)
+            NoRoster(link: model.link).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
-    @ViewBuilder private var unavailable: some View {
-        switch model.link {
+/// Instead of the players, as long as there are none.
+struct NoRoster: View {
+    let link: GameModel.Link
+
+    var body: some View {
+        switch link {
         case .refused(let code):
             ContentUnavailableView("선수를 표시할 수 없습니다", systemImage: "exclamationmark.triangle",
                                    description: Text(Messages.refusal(code)))

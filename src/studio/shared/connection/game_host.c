@@ -843,75 +843,134 @@ static bool copy_season(const StudioGameHost *host, const Header *header,
     return true;
 }
 
-/* One copy of everything that is asked for. */
-static StudioReadonlyCode copy_stats(const StudioGameHost *host, int32_t team_id,
-                                     const StudioReadonlyStatsQuery *query,
-                                     StudioReadonlyStats *out)
+/* Where the game keeps a player of this team, if the save is still the one the last
+ * context was read from. */
+static StudioReadonlyCode find_player(const Header *header, int32_t team_id, int32_t id,
+                                      uint64_t *player, uint32_t *birth_date,
+                                      int32_t *position)
 {
-    enum { SIZE = PLAYER_DELETED + 1 - PLAYER_BIRTH };
-    Header header;
+    uint8_t raw[PLAYER_DELETED + 1 - PLAYER_BIRTH], place;
     uint64_t table;
     int32_t size;
-    memset(out, 0, sizeof *out);
+    if (!copy(header->database + DB_PLAYERS, &table, 8) || table == 0 ||
+        !copy(header->database + DB_PLAYER_COUNT, &size, 4))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    /* Player 1 is in the first place, and so on; the ID there is checked. */
+    if (id <= 0 || id > size)
+        return STUDIO_READONLY_NOT_ON_TEAM;
+    if (!copy(table + (uint64_t)(id - 1) * 8, player, 8))
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    if (*player == 0)
+        return STUDIO_READONLY_NOT_ON_TEAM;
+    if (!copy(*player + PLAYER_BIRTH, raw, sizeof raw) ||
+        !copy(*player + PLAYER_POSITION, &place, 1) ||
+        read32(raw + (PLAYER_ID - PLAYER_BIRTH)) != id)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    if (read32(raw + (PLAYER_TEAM - PLAYER_BIRTH)) != team_id ||
+        raw[PLAYER_RETIRED - PLAYER_BIRTH] || raw[PLAYER_FREE_AGENT - PLAYER_BIRTH] ||
+        raw[PLAYER_DELETED - PLAYER_BIRTH])
+        return STUDIO_READONLY_NOT_ON_TEAM;
+    *birth_date = read_date(raw);
+    *position = place;
+    return STUDIO_READONLY_OK;
+}
+
+/* One copy of everything that is asked for. */
+static StudioReadonlyCode copy_stats(const StudioGameHost *host, int32_t team_id,
+                                     const void *asked, void *copied)
+{
+    const StudioReadonlyStatsQuery *query = asked;
+    StudioReadonlyStats *out = copied;
+    Header header;
     if (!read_header(host, &header) || hash_header(&header) != host->header ||
-        !copy_season(host, &header, team_id, query->seasons_back, out) ||
-        !copy(header.database + DB_PLAYERS, &table, 8) || table == 0 ||
-        !copy(header.database + DB_PLAYER_COUNT, &size, 4))
+        !copy_season(host, &header, team_id, query->seasons_back, out))
         return STUDIO_READONLY_PROVIDER_ERROR;
     for (uint32_t i = 0; i < query->player_count; i++) {
-        const int32_t id = query->player_ids[i];
-        uint8_t raw[SIZE], position;
         uint64_t player;
-        /* Player 1 is in the first place, and so on; the ID there is checked. */
-        if (id <= 0 || id > size)
-            return STUDIO_READONLY_NOT_ON_TEAM;
-        if (!copy(table + (uint64_t)(id - 1) * 8, &player, 8))
-            return STUDIO_READONLY_PROVIDER_ERROR;
-        if (player == 0)
-            return STUDIO_READONLY_NOT_ON_TEAM;
-        if (!copy(player + PLAYER_BIRTH, raw, sizeof raw) ||
-            !copy(player + PLAYER_POSITION, &position, 1) ||
-            read32(raw + (PLAYER_ID - PLAYER_BIRTH)) != id)
-            return STUDIO_READONLY_PROVIDER_ERROR;
-        if (read32(raw + (PLAYER_TEAM - PLAYER_BIRTH)) != team_id ||
-            raw[PLAYER_RETIRED - PLAYER_BIRTH] ||
-            raw[PLAYER_FREE_AGENT - PLAYER_BIRTH] || raw[PLAYER_DELETED - PLAYER_BIRTH])
-            return STUDIO_READONLY_NOT_ON_TEAM;
-        out->players[i].player_id = id;
-        out->players[i].birth_date = read_date(raw);
-        out->players[i].position = position;
+        StudioReadonlyCode code =
+            find_player(&header, team_id, query->player_ids[i], &player,
+                        &out->players[i].birth_date, &out->players[i].position);
+        out->players[i].player_id = query->player_ids[i];
         out->player_count++;
-        for (int32_t kind = STUDIO_READONLY_BATTING; kind <= STUDIO_READONLY_PITCHING;
-             kind++) {
-            const StudioReadonlyCode code =
-                copy_lines(&host->snapshot, player, i, kind, out);
-            if (code != STUDIO_READONLY_OK)
-                return code;
-        }
+        for (int32_t kind = STUDIO_READONLY_BATTING;
+             code == STUDIO_READONLY_OK && kind <= STUDIO_READONLY_PITCHING; kind++)
+            code = copy_lines(&host->snapshot, player, i, kind, out);
+        if (code != STUDIO_READONLY_OK)
+            return code;
     }
     return STUDIO_READONLY_OK;
 }
 
-/* As with the players: only two equal copies in a row count, refusals included. */
+/* Only the listed fields leave the record, one by one. */
+static StudioReadonlyCode copy_fields(const StudioGameHost *host, int32_t team_id,
+                                      const void *asked, void *copied)
+{
+    const StudioReadonlyFieldsQuery *query = asked;
+    StudioReadonlyFields *out = copied;
+    const StudioReadonlyField *list = studio_readonly_fields(query->group, &out->count);
+    Header header;
+    uint64_t player;
+    if (list == NULL || !read_header(host, &header) ||
+        hash_header(&header) != host->header)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    const StudioReadonlyCode code = find_player(&header, team_id, query->player_id,
+                                                &player, &out->birth_date, &out->position);
+    if (code != STUDIO_READONLY_OK)
+        return code;
+    if (out->birth_date != query->birth_date)
+        return STUDIO_READONLY_NOT_ON_TEAM;
+    out->player_id = query->player_id;
+    out->group = query->group;
+    for (uint32_t i = 0; i < out->count; i++) {
+        uint8_t raw[2] = {0};
+        if (!copy(player + list[i].place, raw, list[i].size))
+            return STUDIO_READONLY_PROVIDER_ERROR;
+        out->values[i].place = list[i].place;
+        out->values[i].value = list[i].size == 1 ? raw[0] : read16(raw);
+    }
+    return STUDIO_READONLY_OK;
+}
+
+typedef StudioReadonlyCode (*CopyOnce)(const StudioGameHost *host, int32_t team_id,
+                                       const void *asked, void *copied);
+
+/* As with the players: only two equal copies in a row count, refusals included. Second
+ * is as large as out. */
+static StudioReadonlyCode read_twice(const StudioGameHost *host, int32_t team_id,
+                                     CopyOnce copy_once, const void *query, void *out,
+                                     void *second, size_t size)
+{
+    if (host == NULL || query == NULL || out == NULL || host->database == 0 ||
+        team_id != host->snapshot.managed_team_id)
+        return STUDIO_READONLY_PROVIDER_ERROR;
+    memset(out, 0, size);
+    StudioReadonlyCode code = copy_once(host, team_id, query, out);
+    for (int i = 0; i < ATTEMPTS; i++) {
+        memset(second, 0, size);
+        const StudioReadonlyCode again = copy_once(host, team_id, query, second);
+        if (again == code && memcmp(out, second, size) == 0)
+            return same_session(host, host->session) ? code
+                                                     : STUDIO_READONLY_PROVIDER_ERROR;
+        code = again;
+        memcpy(out, second, size);
+    }
+    return STUDIO_READONLY_PROVIDER_ERROR;
+}
+
 static StudioReadonlyCode read_stats(void *user, int32_t team_id,
                                      const StudioReadonlyStatsQuery *query,
                                      StudioReadonlyStats *out)
 {
-    StudioGameHost *host = user;
     StudioReadonlyStats second;
-    if (host == NULL || query == NULL || out == NULL || host->database == 0 ||
-        team_id != host->snapshot.managed_team_id)
-        return STUDIO_READONLY_PROVIDER_ERROR;
-    StudioReadonlyCode code = copy_stats(host, team_id, query, out);
-    for (int i = 0; i < ATTEMPTS; i++) {
-        const StudioReadonlyCode again = copy_stats(host, team_id, query, &second);
-        if (again == code && memcmp(out, &second, sizeof second) == 0)
-            return same_session(host, host->session) ? code
-                                                     : STUDIO_READONLY_PROVIDER_ERROR;
-        code = again;
-        *out = second;
-    }
-    return STUDIO_READONLY_PROVIDER_ERROR;
+    return read_twice(user, team_id, copy_stats, query, out, &second, sizeof second);
+}
+
+static StudioReadonlyCode read_fields(void *user, int32_t team_id,
+                                      const StudioReadonlyFieldsQuery *query,
+                                      StudioReadonlyFields *out)
+{
+    StudioReadonlyFields second;
+    return read_twice(user, team_id, copy_fields, query, out, &second, sizeof second);
 }
 
 static bool read_context(void *user, StudioReadonlyContext *out)
@@ -960,5 +1019,6 @@ void studio_game_host_stop(StudioGameHost *host)
 
 StudioReadonlyProvider studio_game_host_provider(StudioGameHost *host)
 {
-    return (StudioReadonlyProvider){host, read_context, next_player, read_stats};
+    return (StudioReadonlyProvider){host, read_context, next_player, read_stats,
+                                    read_fields};
 }

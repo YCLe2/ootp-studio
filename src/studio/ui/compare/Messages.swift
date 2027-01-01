@@ -40,6 +40,27 @@ enum Messages {
         "\(date / 10000)년 \(date / 100 % 100)월 \(date % 100)일"
     }
 
+    static func age(born: UInt32, on date: UInt32) -> Int {
+        let years = Int(date / 10000) - Int(born / 10000)
+        return date % 10000 < born % 10000 ? years - 1 : years
+    }
+
+    /// The game's own numbers; nil for one that we do not know.
+    static func position(_ number: Int32) -> String? {
+        let names = ["투수", "포수", "1루수", "2루수", "3루수", "유격수", "좌익수", "중견수", "우익수", "지명타자"]
+        return (1...Int32(names.count)).contains(number) ? names[Int(number) - 1] : nil
+    }
+
+    /// Why a player's raw values cannot be shown although the roster can.
+    static func fields(_ outcome: ReadOutcome) -> String {
+        switch outcome {
+        case .refused(STUDIO_READONLY_NOT_ON_TEAM):
+            return "선수가 담당 구단을 떠났거나 같은 선수인지 확인되지 않습니다."
+        case .refused(let code): return refusal(code)
+        default: return "게임의 응답이 없거나 형식이 맞지 않습니다. 자동으로 다시 시도합니다."
+        }
+    }
+
     /// Refusals that end by themselves while the same save stays open.
     static func isPassing(_ code: StudioReadonlyCode) -> Bool {
         code == STUDIO_READONLY_PROVIDER_ERROR || code == STUDIO_READONLY_STALE
@@ -62,7 +83,7 @@ enum Messages {
         }
     }
 
-    static func notice(_ change: Reading.Change) -> String {
+    static func notice(_ change: ReadChange) -> String {
         switch change {
         case .save: return "세이브를 다시 불러왔거나 다른 세이브로 바뀌어 이전 선택과 결과를 지웠습니다."
         case .team: return "담당 구단이 바뀌어 이전 선택과 결과를 지웠습니다."

@@ -55,6 +55,9 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static struct {
     StudioReadonlyIdentity identity;
     int32_t codes[4];
+    int32_t fields_code, raised;
+    bool fields_held;
+    unsigned field_requests;
     bool lost, held, stats_held, on_main, gone[PEOPLE];
     int32_t twice;
     uint32_t birth[PEOPLE];
@@ -82,6 +85,7 @@ static void reset(void)
 {
     memset(&game, 0, sizeof game);
     game.identity = (StudioReadonlyIdentity){7, 18, 18, 20310714};
+    game.fields_code = STUDIO_READONLY_OK;
     for (int i = 0; i < 4; i++)
         game.codes[i] = STUDIO_READONLY_OK;
     for (int i = 0; i < PEOPLE; i++)
@@ -121,6 +125,15 @@ void game_add_home_run(int32_t id)
 void game_duplicate(int32_t id, bool twice) { LOCKED(game.twice = twice ? id : 0); }
 void game_hold(bool held) { LOCKED(game.held = held); }
 void game_hold_stats(bool held) { LOCKED(game.stats_held = held); }
+void game_set_fields_code(int32_t code) { LOCKED(game.fields_code = code); }
+void game_hold_fields(bool held) { LOCKED(game.fields_held = held); }
+void game_raise_fields(int32_t by) { LOCKED(game.raised = by); }
+unsigned game_field_requests(void)
+{
+    unsigned n;
+    LOCKED(n = game.field_requests);
+    return n;
+}
 unsigned game_requests(void)
 {
     unsigned n;
@@ -206,6 +219,45 @@ bool game_ask(void *user, const StudioReadonlyRequest *request,
             }
         } else {
             fill_stats(&request->stats, &reply->stats);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return !lost;
+}
+
+int32_t game_field(int32_t player_id, uint32_t group, uint32_t i)
+{
+    return (player_id * 37 + (int32_t)(group * 53 + i * 29)) % 200 + 1;
+}
+
+bool game_ask_fields(void *user, const StudioReadonlyIdentity *identity,
+                     const StudioReadonlyFieldsQuery *query, StudioReadonlyCode *code,
+                     StudioReadonlyFields *out)
+{
+    (void)user;
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&lock);
+    game.requests++;
+    game.field_requests++;
+    game.on_main |= pthread_main_np() != 0;
+    while (game.held || game.fields_held)
+        pthread_cond_wait(&changed, &lock);
+    const bool lost = game.lost;
+    const int i = find(query->player_id);
+    *code = lost ? STUDIO_READONLY_NO_REPLY : (StudioReadonlyCode)game.fields_code;
+    if (*code == STUDIO_READONLY_OK && memcmp(identity, &game.identity, 20) != 0)
+        *code = STUDIO_READONLY_STALE;
+    if (*code == STUDIO_READONLY_OK && (i < 0 || game.birth[i] != query->birth_date))
+        *code = STUDIO_READONLY_NOT_ON_TEAM;
+    if (*code == STUDIO_READONLY_OK) {
+        const StudioReadonlyField *list = studio_readonly_fields(query->group, &out->count);
+        out->player_id = query->player_id;
+        out->birth_date = query->birth_date;
+        out->position = people[i].position;
+        out->group = query->group;
+        for (uint32_t k = 0; k < out->count; k++) {
+            out->values[k].place = list[k].place;
+            out->values[k].value = game_field(query->player_id, query->group, k) + game.raised;
         }
     }
     pthread_mutex_unlock(&lock);

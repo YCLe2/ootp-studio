@@ -7,8 +7,7 @@ enum MockPlayers {
     private static let empty: Set<String> = ["계약", "연장 계약", "신분", "평가", "부상"]
 
     @MainActor static func model(catalog url: URL?) -> EditModel {
-        let catalog = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .flatMap(FieldCatalog.init(csv:))
+        let catalog = FieldCatalog(at: url)
         return EditModel(catalog: catalog, subjects: players(catalog?.fields ?? []), date: date)
     }
 

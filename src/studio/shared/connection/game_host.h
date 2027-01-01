@@ -9,7 +9,8 @@
 #include <stdint.h>
 
 /*
- * Reads the managed team, teams, leagues, players and season lines of OOTP 27.6.90 (macOS
+ * Reads the managed team, teams, leagues, players, season lines and for the Editor the
+ * listed fields of one player (readonly.h) of OOTP 27.6.90 (macOS
  * x86_64) from the memory of the current process. It never calls a game function
  * and never writes. Copies go through the kernel, so a stale pointer fails the
  * request instead of crashing the game.
