@@ -8,6 +8,7 @@ case "${1:-}" in
     *) echo "usage: bash tests/check-offline.sh [--full]" >&2; exit 2 ;;
 esac
 # Together with the rest; its output comes first below.
+bash tests/studio/assistant/lineup/check.sh
 ui_out=$(mktemp)
 tests/studio/ui/check.sh > "$ui_out" 2>&1 &
 ui=$!
