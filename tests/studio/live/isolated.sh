@@ -8,6 +8,8 @@
 #                              after the game has ended: how it ended, whether the game's files changed
 #                              and whether each save is as it was. Name the saves the test saved on purpose.
 #                              No new start before. What fails here once is never started again.
+# Exporting the CSV files and opening a player's page write to the player records (game-actions.txt):
+# copy the records before either, and never call a save unchanged after one.
 # Stop it with "kill <PID>" when no save is being written, or with the game's own Quit. That
 # empties its temp folder, which in an old clone was the game's folder; in this one it is the
 # clone's cache folder, as tried with the real game (plan/02-pipeline/isolation.txt).

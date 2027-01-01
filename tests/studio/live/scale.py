@@ -9,7 +9,8 @@ scale. NUMBER is the league that the game's own settings page names, looked up b
 COUNT is how many players of the copy are known to be missing from the export.
 Nothing is fitted: the averages and spreads are the ones the game itself held at that
 moment. They differ between saves and days, so there is no constant factor to keep.
-Prints counts and the averages only, never a player's values.
+Prints counts and the averages only, never a player's values. The last table says how much of
+the formula these players went through; agreement says nothing about a part with nobody in it.
 
 Exit status
   0  every player was compared in every field, and all agree
@@ -228,6 +229,23 @@ def compare(row, name, players, lines, averages):
     return found
 
 
+def ranges(offset, name, players, averages):
+    """How many players went through each part of the formula, and how many would be shown
+    otherwise if the average were one higher."""
+    average, spread = averages[name]
+    low = effect(average) < 775.0
+    found = collections.Counter()
+    for record in players.values():
+        stored, ground = struct.unpack_from("<h", record, offset)[0], record[GROUND_BALL]
+        found["0"] += stored == 0
+        found["평균까지"] += 0 < stored <= average
+        found["500까지"] += average < stored <= 500
+        found["500 초과"] += stored > 500
+        found["낮은 평균"] += low and stored > average
+        found["평균 +1"] += shown(name, stored, ground, average + 1, spread) != shown(name, stored, ground, average, spread)
+    return found
+
+
 def moments(rows, catalog, before, after, tables):
     """Signs that the copies and the export are not of one moment. The fields that no league
     has to do with tell this from a wrong formula."""
@@ -297,6 +315,11 @@ def study(catalog, before, after, folder, league, left_out):
         if out != left_out:
             short[row["필드"]] = out
     print(f"대조한 필드 {len(rows)}개")
+    print("식의 구간 | 0 | 평균까지 | 500까지 | 500 초과 | 400보다 낮은 평균의 위쪽 | 평균이 1 높으면 표시값이 달라짐")
+    for row in rows:
+        there = {player: players[player] for player in tables[row["내보내기 표"]][0]}
+        found = ranges(int(row["위치"], 16), row["필드"].split(" (")[0], there, averages)
+        print(row["필드"], *(found[part] for part in ("0", "평균까지", "500까지", "500 초과", "낮은 평균", "평균 +1")), sep=" | ")
     if invalid:
         raise Unusable(f"나올 수 없는 값이 있다: {invalid}개")
     signs = list(moments(rows, catalog, *looks, tables))
@@ -440,6 +463,10 @@ def test_study():
 
         code, said = run()
         assert code == OK and "대조한 필드 24개" in said, said
+        # 599 players worth 1 to 599: 410 up to the average, 90 up to 500 and 99 above it.
+        assert said.count(" | 0 | 410 | 90 | 99 | 0 | ") == 24
+        low = {name: (390, 45.5) for name in PLACES}
+        assert ranges(int(rows[0]["위치"], 16), "갭", players, low)["낮은 평균"] == 209
         assert all(f"{row['필드']} | 599 | 0 | 0 | 0 | " in said for row in rows) and said.count(" | 0 | 599\n") == 24
         for name in names:
             # Nobody left: no success. Somebody left out: another verdict, unless it was said before.
