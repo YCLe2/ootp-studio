@@ -1,24 +1,39 @@
 """Checks how 27.6.90 turns stored abilities into shown ones when they are shown relative
 to a league. Isolated game only; nothing in the product uses this.
 
-usage: python3 -I scale.py COPY AVERAGES EXPORT_FOLDER
+usage: python3 -I scale.py BEFORE AFTER EXPORT_FOLDER --league NUMBER [--left-out COUNT]
        python3 -I scale.py --test       made-up numbers only
-COPY and AVERAGES are made by fields.c in one go, EXPORT_FOLDER is the save's
-import_export/csv, exported by the game at the same point on the 20 to 80 scale.
+BEFORE and AFTER each name a pair made by fields.c, NAME.copy and NAME.averages, from right
+before and right after the game exported EXPORT_FOLDER (import_export/csv) on the 20 to 80
+scale. NUMBER is the league that the game's own settings page names, looked up by hand.
+COUNT is how many players of the copy are known to be missing from the export.
 Nothing is fitted: the averages and spreads are the ones the game itself held at that
 moment. They differ between saves and days, so there is no constant factor to keep.
 Prints counts and the averages only, never a player's values.
 
+Exit status
+  0  every player was compared in every field, and all agree
+  1  something differs although the copies and the export are of one moment: the formula is wrong
+  2  nothing can be said: data missing, damaged, repeated, of another league, or nobody compared
+  3  all that was compared agrees, but other players than COUNT were left out
+  4  the copies and the export are not of one moment
+
 Read in the code: PLAYER::calculate_view_ratings, its scale_rating, and for home runs
-allowed the ground ball tendency applied afterwards.
+allowed the ground ball tendency applied afterwards. The export leaves these results in the
+record's own copy for the screen, where they are not rounded to steps of 5 yet.
 """
+import argparse
 import collections
+import contextlib
 import csv
+import io
 import math
 import pathlib
+import re
 import runpy
 import struct
 import sys
+import tempfile
 
 FIELDS = runpy.run_path(str(pathlib.Path(__file__).with_name("fields.py")), run_name="fields")
 shown_ability, single = FIELDS["shown_ability"], FIELDS["single"]
@@ -32,6 +47,18 @@ STORED = (1, 150, 300, 400, 500, 600)
 EFFECT = (1.0, 75.0, 375.0, 775.0, 1375.0, 2225.0)
 HOMERS = (60.0, 35.0, 20.0, 12.5, 6.0, 2.0)  # the more able, the fewer
 GROUND_BALL = 0xc00  # in the player's record
+SIDES = {"타격": ("", " (우투수 상대)", " (좌투수 상대)"), "투구": ("", " (우타자 상대)", " (좌타자 상대)")}
+WANTED = {(group, name + side) for group, names in (
+    ("타격", ("갭", "파워", "선구안", "삼진 회피", "BABIP")), ("투구", ("제구", "피홈런 억제", "피BABIP")))
+    for name in names for side in SIDES[group]}
+# Where the copies for the screen are, by the start of the 14 or 12 bytes they are made from.
+SCREEN = {0xa84: 0xa30, 0xa92: 0xa3e, 0xaa0: 0xa4c, 0xb1a: 0xad2, 0xb26: 0xade, 0xb32: 0xaea}
+SHOWN = {0.0, *(float(value) for value in range(20, 100, 5))}  # all that the scale can come to
+OK, DIFFERENT, NOTHING, PARTLY, MOMENT = range(5)
+
+
+class Unusable(Exception):
+    """The data cannot answer the question."""
 
 
 def effect(stored, steps=EFFECT):
@@ -98,40 +125,192 @@ def grounded(value, ground_balls):
     return max(1, ability_of_homers(homers))
 
 
-def shown(name, stored, ground_balls, average, spread):
+def internal(name, stored, ground_balls, average, spread):
     value = scaled(stored, average, spread)
-    return shown_ability(grounded(value, ground_balls) if name == "피홈런 억제" else value)
+    return grounded(value, ground_balls) if name == "피홈런 억제" else value
 
 
-def read_averages(lines):
-    """Whether the game shows ratings relative to a league, and that league's averages and spreads."""
-    words = lines[0].split()
+def shown(name, stored, ground_balls, average, spread):
+    return shown_ability(internal(name, stored, ground_balls, average, spread))
+
+
+def read_averages(lines, league):
+    """The averages and spreads of the league the ratings are shown relative to."""
+    words = lines[0].split() if lines else []
     if len(words) != 4 or words[0] != "relative" or words[2] != "league":
-        sys.exit("not a file of averages")
+        raise Unusable("평균표 파일이 아니다")
     if words[1] != "1":
-        sys.exit("ratings are not shown relative to a league: nothing to check")
-    found = [line.split()[1] for line in lines[1:] if line.split()[0] == words[3]]
-    if len(found) != 1 or len(found[0]) != 2 * AVERAGES:
-        sys.exit("the averages of that league are missing")
-    table = bytes.fromhex(found[0])
-    return {name: (struct.unpack_from(form, table, at)[0], struct.unpack_from("<d", table, spread)[0])
-            for name, (at, form, spread) in PLACES.items()}
+        # Also while LEAGUE::calc_averages runs: it switches the setting off and on again.
+        raise Unusable("리그 상대평가가 켜져 있지 않다")
+    if words[3] != str(league):
+        raise Unusable(f"기준 리그가 게임 설정에서 본 {league}이 아니라 {words[3]}이다")
+    tables = {}
+    for line in lines[1:]:
+        cells = line.split()
+        if len(cells) != 2 or not re.fullmatch("[0-9]+", cells[0]) or \
+                not re.fullmatch(f"[0-9a-f]{{{2 * AVERAGES}}}", cells[1]):
+            raise Unusable("평균표가 손상됐다")
+        if cells[0] in tables:
+            raise Unusable(f"리그 {cells[0]}의 평균표가 두 번 있다")
+        tables[cells[0]] = bytes.fromhex(cells[1])
+    if words[3] not in tables:
+        raise Unusable("기준 리그의 평균표가 없다")
+    found = {}
+    for name, (at, form, place) in PLACES.items():
+        average = struct.unpack_from(form, tables[words[3]], at)[0]
+        spread = struct.unpack_from("<d", tables[words[3]], place)[0]
+        # Zero is a table that was never filled; the game then leaves the ability as it is.
+        if not 1 <= average <= 600 or not (math.isfinite(spread) and 0 < spread <= 600):
+            raise Unusable(f"평균표의 값이 정상이 아니다: {name}")
+        found[name] = average, spread
+    return found
 
 
-def check(rows, players, tables, averages):
-    """(field, players, wrong if only the scale is applied, wrong with the league's averages)"""
-    for row in rows:
-        name = row["필드"].split(" (")[0]
-        if row["분류"] not in ("타격", "투구") or name not in PLACES:
+def relative_fields(catalog):
+    """The fields of the catalog this is about: exactly the 24 that are expected."""
+    rows = [row for row in catalog if (row["분류"], row["필드"]) in WANTED]
+    if len(rows) != len(WANTED) or {(row["분류"], row["필드"]) for row in rows} != WANTED:
+        raise Unusable("필드 목록에 대조할 24개 필드가 한 번씩 있지 않다")
+    if any(row["자료형"] != "s16" or not row["내보내기 표"] or not row["내보내기 열"] for row in rows):
+        raise Unusable("필드 목록의 자료형이나 내보내기 열이 다르다")
+    return rows
+
+
+def read_export(path, players, columns):
+    """Lines by player and why players were left out. A repeated or unreadable number of a
+    player, or a missing column, spoils the whole table."""
+    try:
+        file = open(path, encoding="utf-8", errors="replace", newline="")
+    except OSError:
+        raise Unusable(f"{path.name}을 열 수 없다") from None
+    lines, shifted = {}, set()
+    with file:
+        reader = csv.DictReader(file)
+        head = reader.fieldnames or []
+        lost = [column for column in ("player_id", *columns) if head.count(column) != 1]
+        if lost:
+            raise Unusable(f"{path.name}에 열이 없거나 두 번 있다: {', '.join(lost)}")
+        seen = set()
+        for row in reader:
+            if not re.fullmatch("[0-9]+", row["player_id"] or ""):
+                raise Unusable(f"{path.name}에 선수 번호가 아닌 것이 있다")
+            player = int(row["player_id"])
+            if player in seen:
+                raise Unusable(f"{path.name}에 같은 선수가 두 번 있다")
+            seen.add(player)
+            if player not in players:
+                continue  # retired: the copy holds active players only
+            if None in row or None in row.values():
+                shifted.add(player)
+            else:
+                lines[player] = row
+    return lines, {"CSV에 없음": len(set(players) - seen), "칸 수가 다름": len(shifted)}
+
+
+def compare(row, name, players, lines, averages):
+    """What became of every player in one field."""
+    offset, found = int(row["위치"], 16), collections.Counter()
+    start = max(place for place in SCREEN if place <= offset)
+    for player, line in lines.items():
+        out = FIELDS["number"](line[row["내보내기 열"]])
+        if out is None:
+            found["빈 값"] += 1
             continue
-        offset, seen = int(row["위치"], 16), collections.Counter()
-        for player, line in tables[row["내보내기 표"]].items():
-            out = FIELDS["number"](line[row["내보내기 열"]])
-            seen[struct.unpack_from("<h", players[player], offset)[0], players[player][GROUND_BALL], out] += 1
-        yield (row["필드"], sum(seen.values()),
-               sum(n for (stored, _, out), n in seen.items() if shown_ability(stored) != out),
-               sum(n for (stored, ground, out), n in seen.items()
-                   if shown(name, stored, ground, *averages[name]) != out))
+        if out not in SHOWN:
+            found["잘못된 값"] += 1
+            continue
+        stored = struct.unpack_from("<h", players[player], offset)[0]
+        made = internal(name, stored, players[player][GROUND_BALL], *averages[name])
+        found["대조"] += 1
+        found["척도만"] += shown_ability(stored) != out
+        found["다름"] += shown_ability(made) != out
+        found["화면용"] += struct.unpack_from("<h", players[player], SCREEN[start] + offset - start)[0] == made
+    return found
+
+
+def moments(rows, catalog, before, after, tables):
+    """Signs that the copies and the export are not of one moment. The fields that no league
+    has to do with tell this from a wrong formula."""
+    players, others = before[0], after[0]
+    if before[1] != after[1]:
+        yield "내보내기 앞뒤의 평균표가 다르다"
+    if set(players) != set(others):
+        yield f"내보내기 앞뒤의 선수가 다르다: {len(set(players) ^ set(others))}명"
+    places = [int(row["위치"], 16) for row in rows]
+    changed = sum(any(players[player][at:at + 2] != others[player][at:at + 2] for at in places) or
+                  players[player][GROUND_BALL] != others[player][GROUND_BALL]
+                  for player in set(players) & set(others))
+    if changed:
+        yield f"내보내기 앞뒤의 원값이 다르다: {changed}명"
+    known = [row for row in catalog if row["대조 방법"] == "일반식" and row["내보내기 표"] in tables]
+    if {row["내보내기 표"] for row in known} != set(tables):
+        raise Unusable("시점을 가릴 필드가 없다")
+    wrong = set()
+    for row in known:
+        form, at = FIELDS["TYPES"][row["자료형"]], int(row["위치"], 16)
+        wrong |= {player for player, line in tables[row["내보내기 표"]][0].items()
+                  if FIELDS["shown_general"](struct.unpack_from(form, others[player], at)[0])
+                  != FIELDS["number"](line[row["내보내기 열"]])}
+    if wrong:
+        yield f"평균과 상관없는 필드도 CSV와 다르다: {len(wrong)}명"
+
+
+def study(catalog, before, after, folder, league, left_out):
+    """Prints the comparison and returns the exit status. before and after: paths without endings."""
+    rows = relative_fields(catalog)
+    looks = []
+    for name in (before, after):
+        try:
+            players, repeated = FIELDS["read_copy"](f"{name}.copy")
+            averages = read_averages(pathlib.Path(f"{name}.averages").read_text().splitlines(), league)
+        except (OSError, UnicodeDecodeError) as error:
+            raise Unusable(f"읽을 수 없다: {error.__class__.__name__}") from None
+        if repeated or not players:
+            raise Unusable(f"복사한 기록에 번호가 겹치거나 선수가 없다: {repeated}")
+        looks.append((players, averages))
+    players, averages = looks[1]
+    tables = {}
+    for table in sorted({row["내보내기 표"] for row in rows}):
+        columns = [row["내보내기 열"] for row in catalog if row["내보내기 표"] == table and
+                   (row in rows or row["대조 방법"] == "일반식")]
+        tables[table] = read_export(pathlib.Path(folder) / f"{table}.csv", players, columns)
+        lines, why = tables[table]
+        print(f"{table}: 기록 {len(players)}명 중 대조 {len(lines)}명",
+              *(f"{reason} {count}명" for reason, count in why.items()), sep=" · ")
+        if not lines:
+            raise Unusable(f"{table}에 대조할 선수가 한 명도 없다 (전체 누락)")
+    for name, (average, spread) in averages.items():
+        print(f"{name}: 리그 {league} 평균 {average}, 흩어짐 {spread:.1f}")
+
+    print("필드 | 대조 | 제외 | 빈 값 | 잘못된 값 | 척도만 적용하면 다름 | 리그 평균까지 적용하면 다름 | 화면용 사본과 같음")
+    different = invalid = 0
+    short = {}
+    for row in rows:
+        found = compare(row, row["필드"].split(" (")[0], players, tables[row["내보내기 표"]][0], averages)
+        out = len(players) - found["대조"]
+        print(row["필드"], found["대조"], out, found["빈 값"], found["잘못된 값"], found["척도만"], found["다름"],
+              found["화면용"], sep=" | ")
+        if not found["대조"]:
+            raise Unusable(f"{row['필드']}: 대조한 선수가 한 명도 없다 (전체 누락)")
+        different += found["다름"]
+        invalid += found["잘못된 값"]
+        if out != left_out:
+            short[row["필드"]] = out
+    print(f"대조한 필드 {len(rows)}개")
+    if invalid:
+        raise Unusable(f"나올 수 없는 값이 있다: {invalid}개")
+    signs = list(moments(rows, catalog, *looks, tables))
+    if signs:
+        print("판정: 시점 불일치.", *signs)
+        return MOMENT
+    if different:
+        print(f"판정: 식이 맞지 않음. 같은 시점인데 {different}개가 다르다")
+        return DIFFERENT
+    if short:
+        print(f"판정: 일부 누락. 대조한 것은 모두 맞지만 미리 적은 {left_out}명과 다르게 빠진 필드가 {len(short)}개다")
+        return PARTLY
+    print(f"판정: 모두 맞음. 까닭을 아는 제외 {left_out}명")
+    return OK
 
 
 def test():
@@ -163,70 +342,187 @@ def test():
     assert grounded(400, 54) == 400 and grounded(400, 80) > 400 > grounded(400, 30)
     assert grounded(0, 0) == 1  # an ability of 0 comes out as the least one, not as none
 
+    test_averages()
+    test_study()
+    print("relative scale (made-up numbers only): ok")
+
+
+def table_of(average=410, spread=45.5):
+    table = bytearray(AVERAGES)
+    for at, form, place in PLACES.values():
+        struct.pack_into(form, table, at, average)
+        struct.pack_into("<d", table, place, spread)
+    return table
+
+
+def test_averages():
     table = bytearray(AVERAGES)
     for at, value in ((0x04, 411), (0x08, 412), (0x0c, 413), (0x10, 414), (0x14, 1), (0x18, 1), (0x1c, 1),
                       (0x20, 415), (0x24, 416), (0xa0, 417 | 418 << 16)):
         struct.pack_into("<i", table, at, value)
     for at in range(0xb0, AVERAGES, 8):
         struct.pack_into("<d", table, at, at)
-    assert read_averages(["relative 1 league 7", "7 " + table.hex()]) == {
+    assert read_averages(["relative 1 league 7", "7 " + table.hex()], 7) == {
         "갭": (411, 0xb8), "파워": (412, 0xc0), "선구안": (413, 0xc8), "삼진 회피": (414, 0xd0),
         "피홈런 억제": (415, 0xf0), "제구": (416, 0xf8), "BABIP": (417, 0x1b8), "피BABIP": (418, 0x1c0)}
-    for name, (at, form, spread) in PLACES.items():
-        struct.pack_into(form, table, at, 410)
-        struct.pack_into("<d", table, spread, 45.5)
-    good = ["relative 1 league 7", "3 " + "00" * AVERAGES, "7 " + table.hex()]
-    averages = read_averages(good)
-    assert set(averages.values()) == {(410, 45.5)}
-    for bad in (["relative 0 league 7", good[2]], good[:2], [good[0], good[2][:-2]], ["player 1"], [*good, good[2]]):
+    head, other, line = "relative 1 league 7", "3 " + "00" * AVERAGES, "7 " + table_of().hex()
+    assert set(read_averages([head, other, line], 7).values()) == {(410, 45.5)}
+    wrong = [[], ["player 1"], ["relative 0 league 7", line], [head], [head, other], [head, line[:-2]],
+             [head, line + "00"], [head, line, line], [head, line.replace("7 ", "x ", 1)], [head, line[:-1] + "g"],
+             [head, line, "3"], ["relative 1 league 3", other, line]]
+    for average, spread in ((0, 40.0), (-3, 40.0), (601, 40.0), (410, 0.0), (410, -1.0), (410, math.nan),
+                            (410, math.inf), (410, 1e9)):
+        for name, (at, form, place) in PLACES.items():  # one bad ability is enough
+            bad = table_of()
+            struct.pack_into(form, bad, at, average)
+            struct.pack_into("<d", bad, place, spread)
+            wrong.append([head, "7 " + bad.hex()])
+    for lines in wrong:
         try:
-            read_averages(bad)
-        except SystemExit:
+            read_averages(lines, 7)
+        except Unusable:
             continue
-        raise AssertionError(bad[0])
+        raise AssertionError(lines)
 
+
+def test_study():
+    """The whole comparison with made-up files, whole and spoiled in every way it has to notice."""
     with open(FIELDS["CATALOG"], encoding="utf-8", newline="") as file:
-        rows = [row for row in csv.DictReader(file) if row["필드"].split(" (")[0] in PLACES and row["분류"] in ("타격", "투구")]
-    assert len({row["필드"].split(" (")[0] for row in rows}) == len(PLACES)
-    players, tables = {}, {row["내보내기 표"]: {} for row in rows}
+        catalog = list(csv.DictReader(file))
+    rows = relative_fields(catalog)
+    assert len(rows) == 24 and len({row["필드"].split(" (")[0] for row in rows}) == 8
+    known = [row for row in catalog if row["대조 방법"] == "일반식"]
+    names = sorted({row["내보내기 표"] for row in rows})
+    columns = {name: [row["내보내기 열"] for row in rows + known if row["내보내기 표"] == name] for name in names}
+    averages = {name: (410, 45.5) for name in PLACES}
+    players, lines = {}, {name: {} for name in names}
     for player in range(1, 600):
         record = bytearray(FIELDS["RECORD"])
         record[GROUND_BALL] = 30 + player % 50
-        players[player] = record
+        for row in known:
+            struct.pack_into(FIELDS["TYPES"][row["자료형"]], record, int(row["위치"], 16), player % 200)
+            if row["내보내기 표"] in names:
+                lines[row["내보내기 표"]].setdefault(player, {"player_id": player})[row["내보내기 열"]] = \
+                    FIELDS["shown_general"](player % 200)
         for row in rows:
-            struct.pack_into("<h", record, int(row["위치"], 16), player)
-            name = row["필드"].split(" (")[0]
-            tables[row["내보내기 표"]].setdefault(player, {})[row["내보내기 열"]] = \
-                str(shown(name, player, record[GROUND_BALL], *averages[name]))
-    result = list(check(rows, players, tables, averages))
-    assert len(result) == len(rows) and all(wrong == 0 < plain for _, _, plain, wrong in result)
-    moved = {name: (average + 10, spread) for name, (average, spread) in averages.items()}
-    assert all(wrong > 0 for *_, wrong in check(rows, players, tables, moved))
-    print("relative scale (made-up numbers only): ok")
+            at, name = int(row["위치"], 16), row["필드"].split(" (")[0]
+            struct.pack_into("<h", record, at, player)
+            start = max(place for place in SCREEN if place <= at)
+            made = internal(name, player, record[GROUND_BALL], *averages[name])
+            struct.pack_into("<h", record, SCREEN[start] + at - start, made)
+            lines[row["내보내기 표"]][player][row["내보내기 열"]] = shown_ability(made)
+        players[player] = record
+
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+
+        def run(after=players, changed=lambda name, text: text, table=None, late=None, left_out=0, league=7,
+                before=players, fields=catalog):
+            for name, people, numbers in (("a", before, table or table_of()), ("b", after, late or table or table_of())):
+                (folder / f"{name}.copy").write_bytes(
+                    b"".join(struct.pack("<i", player) + record for player, record in people.items()))
+                (folder / f"{name}.averages").write_text("relative 1 league 7\n7 " + numbers.hex() + "\n")
+            for name in names:
+                text = io.StringIO()
+                writer = csv.DictWriter(text, ["player_id", *columns[name]], lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(lines[name].values())
+                (folder / f"{name}.csv").write_text(changed(name, text.getvalue()))
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                code = judged(fields, folder / "a", folder / "b", folder, league, left_out)
+            assert ("모두 맞음" in said.getvalue()) == (code == OK), said.getvalue()
+            return code, said.getvalue()
+
+        def part(name, change):
+            """Changes one table, given and returned as lines."""
+            return lambda now, text: "\n".join(change(text.splitlines())) + "\n" if now == name else text
+
+        code, said = run()
+        assert code == OK and "대조한 필드 24개" in said, said
+        assert all(f"{row['필드']} | 599 | 0 | 0 | 0 | " in said for row in rows) and said.count(" | 0 | 599\n") == 24
+        for name in names:
+            # Nobody left: no success. Somebody left out: another verdict, unless it was said before.
+            for nobody in (lambda now: now[:1], lambda now: []):
+                assert run(changed=part(name, nobody))[0] == NOTHING
+            assert run(changed=part(name, lambda now: now[:-5]))[0] == PARTLY
+            assert run(changed=part(name, lambda now: [now[0], *("9999" + line for line in now[1:])]))[0] == NOTHING
+            for wrong in (lambda now: now + now[-1:],                                   # twice
+                          lambda now: [now[0], "x" + now[1], *now[2:]],                 # no number
+                          lambda now: [now[0].replace("_ratings_", "_", 1), *now[1:]],  # no such column
+                          lambda now: [now[0] + "," + now[0].split(",")[1], *(line + ",20" for line in now[1:])]):
+                assert run(changed=part(name, wrong))[0] == NOTHING
+            assert run(changed=part(name, lambda now: [*now[:-1], now[-1] + ",1"]))[0] == PARTLY
+            for cell, wanted in (("", PARTLY), ("x", NOTHING), ("nan", NOTHING), ("inf", NOTHING), ("-20", NOTHING),
+                                 ("33", NOTHING), ("100", NOTHING)):
+                def spoil(now):
+                    cells = now[7].split(",")
+                    return [*now[:7], ",".join([cells[0], cell, *cells[2:]]), *now[8:]]
+                assert run(changed=part(name, spoil))[0] == wanted, cell
+            # One field is empty for everybody: that field was not checked.
+            assert run(changed=part(name, lambda now: [now[0], *(
+                ",".join([line.split(",")[0], "", *line.split(",")[2:]]) for line in now[1:])]))[0] == NOTHING
+            # A wrong value of one player in one field.
+            def other(now):
+                cells = now[300].split(",")
+                return [*now[:300], ",".join([cells[0], str(int(cells[1]) + 5), *cells[2:]]), *now[301:]]
+            assert run(changed=part(name, other))[0] == DIFFERENT
+            # Fields no league has to do with are wrong too: another moment, not another formula.
+            def older(now):
+                cells = now[300].split(",")
+                return [*now[:300], ",".join([*cells[:-1], str(int(cells[-1]) + 5)]), *now[301:]]
+            assert run(changed=part(name, older))[0] == MOMENT
+        both = lambda name, text: "\n".join(text.splitlines()[:-5]) + "\n"
+        assert run(changed=both, left_out=5)[0] == OK and run(changed=both, left_out=4)[0] == PARTLY
+        assert run(left_out=5)[0] == PARTLY
+
+        # Another average than the game had; another table, player or ability after the export.
+        assert run(table=table_of(420))[0] == DIFFERENT
+        assert run(late=table_of(411))[0] == MOMENT
+        assert run(before={player: record for player, record in players.items() if player != 9})[0] == MOMENT
+        for at in (GROUND_BALL, *(int(row["위치"], 16) for row in rows)):
+            record = bytearray(players[9])
+            record[at] += 1
+            assert run(before={**players, 9: record})[0] == MOMENT, hex(at)
+        assert run(league=8)[0] == NOTHING and run(table=table_of(0))[0] == NOTHING
+        # The catalog has to hold all 24 fields, each once.
+        for number in (catalog.index(row) for row in rows):
+            assert run(fields=catalog[:number] + catalog[number + 1:])[0] == NOTHING
+        assert run(fields=catalog + rows[:1])[0] == NOTHING
+        for name in ("b.copy", "b.averages", f"{names[0]}.csv"):
+            run()
+            (folder / name).unlink()
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert judged(catalog, folder / "a", folder / "b", folder, 7, 0) == NOTHING, name
+        run()
+        (folder / "b.copy").write_bytes((folder / "b.copy").read_bytes()[:-1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert judged(catalog, folder / "a", folder / "b", folder, 7, 0) == NOTHING
+
+
+def judged(*asked):
+    try:
+        return study(*asked)
+    except Unusable as error:
+        print("판정: 검증하지 못함.", error)
+    except SystemExit as error:  # fields.py on a copy that is empty or cut short
+        print("판정: 검증하지 못함.", error)
+    return NOTHING
 
 
 def main():
     if sys.argv[1:] == ["--test"]:
         return test()
-    if len(sys.argv) != 4:
-        sys.exit(__doc__)
-    players, _ = FIELDS["read_copy"](sys.argv[1])
-    averages = read_averages(pathlib.Path(sys.argv[2]).read_text().splitlines())
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument("before")
+    parser.add_argument("after")
+    parser.add_argument("folder")
+    parser.add_argument("--league", type=int, required=True)
+    parser.add_argument("--left-out", type=int, default=0)
+    asked = parser.parse_args()
     with open(FIELDS["CATALOG"], encoding="utf-8", newline="") as file:
-        rows = list(csv.DictReader(file))
-    tables = {}
-    for name in ("players_batting", "players_pitching"):
-        with open(pathlib.Path(sys.argv[3]) / f"{name}.csv", encoding="utf-8", errors="replace", newline="") as file:
-            tables[name], left_out = FIELDS["read_table"](file, players)
-        print(name, f"대조 {len(tables[name])}명", *(f"{why} {count}명" for why, count in left_out.items()))
-    for name, (average, spread) in averages.items():
-        print(f"{name}: 리그 평균 {average}, 흩어짐 {spread:.1f}")
-    print("필드 | 대조 | 척도만 적용하면 다름 | 리그 평균까지 적용하면 다름")
-    wrong = 0
-    for name, count, plain, off in check(rows, players, tables, averages):
-        print(name, count, plain, off, sep=" | ")
-        wrong += off
-    return 1 if wrong else 0
+        catalog = list(csv.DictReader(file))
+    return judged(catalog, asked.before, asked.after, asked.folder, asked.league, asked.left_out)
 
 
 if __name__ == "__main__":
