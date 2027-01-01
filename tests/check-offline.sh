@@ -36,6 +36,7 @@ wait "$ui" || { cat "$ui_out" >&2; exit 1; }
 cat "$ui_out"
 python3 -I tests/studio/editor/catalog.py
 python3 -I tests/studio/editor/compare.py
+python3 -I tests/studio/editor/read.py
 python3 -I tests/studio/editor/change.py
 python3 -I tests/studio/editor/splits.py
 python3 -I tests/studio/editor/backup.py
