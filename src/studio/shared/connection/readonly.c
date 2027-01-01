@@ -43,18 +43,23 @@ _Static_assert(STATS_PREFIX + STUDIO_READONLY_MAX_STATS_PLAYERS * STATS_PLAYER +
 static const uint8_t request_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'Q'};
 static const uint8_t response_magic[MAGIC_SIZE] = {'O', 'S', 'R', 'P'};
 
-/* The fields that the catalog calls confirmed, by its groups. Nothing partly confirmed,
- * guessed or potential is here: nobody knows yet what those mean. The test of the app
- * compares this with the catalog. */
+/* The fields whose stored value may be read, by the catalog's column for that. Their place
+ * and meaning are certain, though of some nobody knows how the game's screens convert them.
+ * Nothing calculated, guessed or potential is here. The test of the app compares this with
+ * the catalog. */
 static const StudioReadonlyField running[] = { /* speed to baserunning, personality */
     {0xc2e, 1}, {0xc2f, 1}, {0xc30, 1}, {0xc31, 1}, {0xa6, 1}, {0xa7, 1}, {0xa9, 1},
     {0xab, 1}, {0xad, 1}, {0xaf, 1}};
 static const StudioReadonlyField hitting[] = {
-    {0xa8c, 2}, {0xa90, 1}, {0xa9a, 2}, {0xa9e, 1}, {0xaa8, 2}, {0xaac, 1}, {0xaca, 1},
-    {0xacb, 1}, {0xacc, 1}, {0xacd, 1}};
+    {0xa86, 2}, {0xa88, 2}, {0xa8a, 2}, {0xa8c, 2}, {0xa8e, 2}, {0xa90, 1}, {0xa94, 2},
+    {0xa96, 2}, {0xa98, 2}, {0xa9a, 2}, {0xa9c, 2}, {0xa9e, 1}, {0xaa2, 2}, {0xaa4, 2},
+    {0xaa6, 2}, {0xaa8, 2}, {0xaaa, 2}, {0xaac, 1}, {0xaca, 1}, {0xacb, 1}, {0xacc, 1},
+    {0xacd, 1}};
 static const StudioReadonlyField throwing[] = {
-    {0xb22, 1}, {0xb23, 1}, {0xb24, 1}, {0xb2e, 1}, {0xb2f, 1}, {0xb30, 1}, {0xb3a, 1},
-    {0xb3b, 1}, {0xb3c, 1}, {0xbfe, 1}, {0xbff, 1}, {0xc00, 1}, {0xc01, 1}, {0xc04, 1}};
+    {0xb1c, 2}, {0xb1e, 2}, {0xb20, 2}, {0xb22, 1}, {0xb23, 1}, {0xb24, 1}, {0xb28, 2},
+    {0xb2a, 2}, {0xb2c, 2}, {0xb2e, 1}, {0xb2f, 1}, {0xb30, 1}, {0xb34, 2}, {0xb36, 2},
+    {0xb38, 2}, {0xb3a, 1}, {0xb3b, 1}, {0xb3c, 1}, {0xbfe, 1}, {0xbff, 1}, {0xc00, 1},
+    {0xc01, 1}, {0xc04, 1}};
 static const StudioReadonlyField fielding[] = {
     {0xc16, 1}, {0xc17, 1}, {0xc18, 1}, {0xc19, 1}, {0xc1a, 1}, {0xc1b, 1}, {0xc1c, 1},
     {0xc1d, 1}, {0xc1e, 1}, {0xc1f, 1}, {0xc21, 1}, {0xc22, 1}, {0xc23, 1}, {0xc24, 1},

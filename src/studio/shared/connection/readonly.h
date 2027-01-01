@@ -53,7 +53,7 @@
  * they have a client call and a type of their own and never come in a StudioReadonlyReply.
  */
 enum {
-    STUDIO_READONLY_VERSION = 5, /* 1 had no names, 2 no stats, 3 no team name, 4 no fields */
+    STUDIO_READONLY_VERSION = 6, /* 1 had no names, 2 no stats, 3 no team name, 4 no fields, 5 fewer */
     STUDIO_READONLY_MAX_ROWS = 256,
     STUDIO_READONLY_NAME_SIZE = 64,
     STUDIO_READONLY_ROW_SIZE = 8 + 2 * STUDIO_READONLY_NAME_SIZE,

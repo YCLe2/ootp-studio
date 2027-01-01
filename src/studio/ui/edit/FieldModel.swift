@@ -4,13 +4,14 @@ import Foundation
 /// change one.
 @MainActor
 final class FieldModel: GameModel {
-    /// A row of the table: a field whose meaning is confirmed, with its value.
+    /// A row of the table: a field whose place and meaning are certain, with its value.
     struct Row: Identifiable, Equatable {
         let field: EditField
         let raw: Int
         var id: FieldID { field.id }
-        /// On the game's 20 to 80 scale, if its formula is known.
-        var shown: Int? { field.formula.map { $0.shown(raw) } }
+        /// On the game's 20 to 80 scale, if it goes there and its formula is known.
+        var shown: Int? { if case .formula(let formula) = field.conversion { formula.shown(raw) } else { nil } }
+        var shownText: String { shown.map { "\($0)" } ?? (field.conversion == .unknown ? "미확인" : "–") }
     }
 
     let catalog: FieldCatalog?
@@ -100,19 +101,28 @@ final class FieldModel: GameModel {
 
     // MARK: Showing
 
-    /// In the order of the catalog. A value whose place the catalog does not confirm is
-    /// not shown, whatever the host sent.
+    /// In the order of the catalog. A value that the catalog does not allow to be read is not
+    /// shown, whatever the host sent.
     var rows: [Row] {
         guard let values else { return [] }
-        return fields.filter(\.isConfirmed).compactMap { field in
+        return fields.filter { $0.reading == .allowed }.compactMap { field in
             values.values[field.place].map { Row(field: field, raw: $0) }
         }
     }
 
     /// Fields of this tab that are left out as nobody can say for sure what they mean.
-    var unreadCount: Int { fields.filter { !$0.isConfirmed }.count }
+    var uncertainCount: Int { fields.filter { $0.reading == .uncertain }.count }
+    var leavesOutPotential: Bool { fields.contains { $0.reading == .uncertain && $0.id.group.hasSuffix("잠재") } }
 
-    var leavesOutPotential: Bool { fields.contains { !$0.isConfirmed && $0.id.group.hasSuffix("잠재") } }
+    /// The abilities of this tab that the game makes from others, each once.
+    var calculated: [String] {
+        var names: [String] = []
+        for field in fields where field.reading == .calculated && !field.id.group.hasSuffix("잠재") {
+            let name = field.id.name.components(separatedBy: " (")[0]
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
 
     private var fields: [EditField] {
         (catalog?.fields ?? []).filter {

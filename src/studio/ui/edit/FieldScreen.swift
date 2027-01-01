@@ -177,7 +177,7 @@ struct FieldDetail: View {
                                 GroupHeader(name: row.id.group, block: nil)
                             }
                             line(row.id.name, row.field.isHidden ? "숨김" : "공개", "\(row.raw)",
-                                 row.shown.map { "\($0)" } ?? "–", isHidden: row.field.isHidden)
+                                 row.shownText, isHidden: row.field.isHidden)
                                 .frame(height: 26)
                                 .overlay(alignment: .bottom) { Divider().opacity(0.5) }
                                 .accessibilityElement(children: .combine)
@@ -207,10 +207,13 @@ struct FieldDetail: View {
 
     private var limits: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if model.unreadCount > 0 {
-                Text("이 분류의 \(model.unreadCount)개 항목은 뜻을 확정하지 못해 읽지 않습니다.\(model.leavesOutPotential ? " 잠재 능력치도 여기에 들어갑니다." : "")")
+            if !model.calculated.isEmpty {
+                Text("\(model.calculated.joined(separator: ", ")) 값은 게임이 다른 능력치로 만드는 계산값이라 원본 능력치와 섞지 않고 뺐습니다.")
             }
-            Text("환산값은 참고용입니다. 게임 화면은 리그 상대평가, 스카우팅과 척도 설정에 따라 다르게 나올 수 있습니다.")
+            if model.uncertainCount > 0 {
+                Text("이 분류의 \(model.uncertainCount)개 항목은 뜻을 확정하지 못해 읽지 않습니다.\(model.leavesOutPotential ? " 잠재 능력치도 여기에 들어갑니다." : "")")
+            }
+            Text("환산값은 참고용이며, 게임의 식을 확인하지 못한 항목은 미확인으로 적습니다. 게임 화면은 리그 상대평가, 스카우팅과 척도 설정에 따라 다르게 나올 수 있습니다.")
             Text("게임이 진행 중이면 서로 다른 시점의 값이 섞일 수 있습니다. 날짜 진행이 끝난 뒤 확인하세요.")
         }
         .font(.caption).foregroundStyle(.secondary)
