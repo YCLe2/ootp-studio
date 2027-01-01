@@ -54,3 +54,37 @@ for seed in 1...32 {
     precondition(result.score == best)
 }
 print("Assistant lineup checks passed")
+
+// Check all permutations of the same nine (or eight) starters independently of the DP.
+func verifyOrder(_ plan: Lineup.Plan, dh: Bool, left: Bool) {
+    let order = BattingOrder.recommend(plan, dh: dh) { left ? $0.splits?.left : $0.splits?.right }!
+    precondition(order.count == (dh ? 9 : 8))
+    precondition(Set(order.map { $0.batter.id }) == Set(plan.starters.values.map(\.id)))
+    for row in order {
+        precondition(plan.starters[row.spot]?.id == row.batter.id)
+    }
+    let scores = BattingOrder.weights.map { obp, iso in
+        order.map { obp * $0.rates.obp + iso * $0.rates.iso }
+    }
+    let total = order.indices.reduce(0) { $0 + scores[$1][$1] }
+    func check(_ slot: Int, _ remaining: Int, _ sum: Int) {
+        if remaining == 0 { precondition(sum <= total); return }
+        var bits = remaining
+        while bits != 0 {
+            let i = bits.trailingZeroBitCount
+            check(slot + 1, remaining ^ (1 << i), sum + scores[slot][i])
+            bits &= bits - 1
+        }
+    }
+    check(0, (1 << order.count) - 1, 0)
+}
+for dh in [false, true] {
+    for left in [false, true] {
+        let team = try Lineup.solve(roster, left: left, dh: dh)
+        verifyOrder(team, dh: dh, left: left)
+        precondition(BattingOrder.recommend(team, dh: dh) { _ in nil } == nil)
+        precondition(BattingOrder.recommend(team, dh: dh) { _ in .init(obp: 1001, iso: 0) } == nil)
+    }
+}
+precondition(BattingOrder.recommend(gap, dh: true) { $0.splits?.right } == nil)
+print("Batting order checks passed")

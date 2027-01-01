@@ -10,6 +10,8 @@ struct LineupBatter: Identifiable {
     let defense: [FieldSpot: Int] // Missing means ineligible. DH needs no fielding grade.
     let available: Bool
 
+    var splits: (left: BattingOrder.Rates, right: BattingOrder.Rates)?
+
     func bat(left: Bool) -> Int { left ? vsLeft : vsRight }
 }
 
