@@ -323,6 +323,23 @@ enum EditText {
         let (from, to) = undo ? (change.after, change.before) : (change.before, change.after)
         return "\(change.field.name) \(from) → \(to) (\(signed(to - from)))"
     }
+
+    /// The name alone, and then each of the four values, also those that stay.
+    static func lines(_ job: EditJob, undo: Bool = false) -> [String] {
+        switch job.content {
+        case .field(let change): return [line(change, undo: undo)]
+        case .split(let change):
+            let (from, to) = undo ? (change.after, change.before) : (change.before, change.after)
+            let count = RatioText.decimals([from.ratio, to.ratio])
+            return ["\(change.name) 좌우 한 묶음"] + SplitAbility.Part.allCases.map { part in
+                let text = { (ability: SplitAbility) in
+                    part == .ratio ? RatioText.text(ability.ratio, decimals: count) : "\(Int(ability[part]))"
+                }
+                return from[part] == to[part] ? "\(part.rawValue) \(text(from)) 유지"
+                    : "\(part.rawValue) \(text(from)) → \(text(to))"
+            }
+        }
+    }
 }
 
 /// What will change on the left, what was changed on the right.
@@ -381,10 +398,17 @@ struct UndoPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("복구 미리보기 · \(job.id)번").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(job.changes) { Text(EditText.line($0, undo: true)).monospacedDigit() }
+            ScrollView {
+                let lines = EditText.lines(job, undo: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(lines, id: \.self) {
+                        Text($0).font(lines.count > 1 && $0 != lines[0] ? .caption : .body).monospacedDigit()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Text("기록한 원래 값으로 되돌립니다. 다른 항목은 바꾸지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
             HStack {
                 Button("취소") { model.cancelUndo() }.keyboardShortcut(.cancelAction)
                 Button("모의 복구") { model.undoInMock() }.keyboardShortcut(.return)
@@ -420,7 +444,12 @@ struct History: View {
         return HStack(spacing: 8) {
             Text("\(job.id)").foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
             VStack(alignment: .leading, spacing: 0) {
-                Text(job.changes.map { EditText.line($0) }.joined(separator: ", ")).lineLimit(1)
+                let lines = EditText.lines(job)
+                Text(lines[0]).lineLimit(1)
+                if lines.count > 1 {
+                    Text(lines.dropFirst().joined(separator: " · ")).font(.caption).lineLimit(3)
+                        .help(lines.dropFirst().joined(separator: "\n"))
+                }
                 Text(model.name(job.subject)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .foregroundStyle(job.isUndone ? .secondary : .primary)
