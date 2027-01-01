@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'wait; rm -rf "$tmp"' EXIT
 tools/build-studio-app.sh "$tmp" >/dev/null & # at the same time as the test's own build
 app=$!
 . tools/studio-app-sources.sh

@@ -19,7 +19,31 @@ struct EditRule: Equatable {
 struct EditField: Identifiable, Equatable {
     enum Support: Equatable {
         case editable(EditRule)
-        case blocked(String)
+        case blocked(Block)
+    }
+
+    /// Why a field is locked: a word for the table, and what that means.
+    struct Block: Hashable {
+        let short: String
+        let long: String
+
+        /// By the level of the catalog; "확인" alone does not open a field.
+        init(level: String) {
+            switch level {
+            case "확인":
+                short = "편집 미검증"
+                long = "값은 확인했지만 바꾸고 되돌리는 방법을 검증하지 않았습니다"
+            case "부분 확인":
+                short = "부분 확인"
+                long = "내보낸 값과 일부만 맞아 뜻을 확정하지 못했습니다"
+            case "정적 근거만":
+                short = "대조 안 됨"
+                long = "게임 코드에서만 보았고 실제 값과 맞춰 보지 못했습니다"
+            default:
+                short = "추정"
+                long = "뜻을 추정한 값입니다"
+            }
+        }
     }
 
     let id: FieldID
@@ -27,6 +51,9 @@ struct EditField: Identifiable, Equatable {
     let observed: ClosedRange<Int>?
     let support: Support
 
+    /// Nobody knows yet what these are. They stay in the catalog for research.
+    var isNamed: Bool { !id.name.hasPrefix("이름 미확인") }
+    var block: Block? { if case .blocked(let block) = support { block } else { nil } }
     var rule: EditRule? { if case .editable(let rule) = support { rule } else { nil } }
 }
 
@@ -56,12 +83,10 @@ struct FieldCatalog {
             let id = FieldID(group: line[group], name: line[name])
             guard known.insert(id).inserted else { return nil }
             let support: EditField.Support
-            if line[level] != "확인" {
-                support = .blocked("미검증: \(line[level])")
-            } else if let rule = Self.rules[id] {
+            if line[level] == "확인", let rule = Self.rules[id] {
                 support = .editable(rule)
             } else {
-                support = .blocked("아직 편집 대상이 아님")
+                support = .blocked(EditField.Block(level: line[level]))
             }
             found.append(EditField(id: id, isHidden: line[open] == "숨김",
                                    observed: Self.range(line[seen]), support: support))

@@ -31,10 +31,12 @@ final class CompareModel: ObservableObject {
     private var startedAt: TimeInterval?
     private var lastKind = StatKind.batting // so that a new request does not flip it
     private var timer: AnyCancellable?
+    private var isStopped = false
 
     /// How long an unanswered request leaves the last result on screen. An answer that
     /// takes longer is not used at all.
     var patience: TimeInterval = 3
+    var interval: TimeInterval = 2
 
     init(reader: GameReader) {
         self.reader = reader
@@ -46,13 +48,29 @@ final class CompareModel: ObservableObject {
 
     // MARK: Asking
 
-    func start(every seconds: TimeInterval = 2) {
+    /// While the screen is open, and only then. Starting twice leaves one timer.
+    func start() {
+        isStopped = false
         refresh()
-        timer = Timer.publish(every: seconds, on: .main, in: .common).autoconnect()
+        timer = Timer.publish(every: interval, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in self?.tick() }
     }
 
-    func stop() { timer = nil }
+    /// The game is asked nothing more, and an answer still on its way is thrown away. What
+    /// was read goes too: nobody watches whether it stays true. Only the choice is kept, and
+    /// the next answer checks it against the save, club and birth dates as always.
+    func stop() {
+        isStopped = true
+        timer = nil
+        number += 1
+        link = .connecting
+        save = nil
+        roster = nil
+        comparison = nil
+        statsRefusal = nil
+        notice = nil
+        lastRead = nil
+    }
 
     func tick() {
         if isLate { giveUp() }
@@ -62,7 +80,7 @@ final class CompareModel: ObservableObject {
     /// At most one request is under way, also after it is too late, so that none pile up
     /// behind a game that does not answer. `receive` starts the next.
     func refresh() {
-        guard startedAt == nil else { return }
+        guard startedAt == nil, !isStopped else { return }
         startedAt = GameReader.now
         let asked = number
         reader.read(query, limit: patience) { [weak self] in self?.receive($0, asked: asked) }
@@ -93,6 +111,7 @@ final class CompareModel: ObservableObject {
     private func receive(_ reading: Reading, asked: UInt64) {
         let late = isLate // whether or not `tick` has noticed
         startedAt = nil
+        guard !isStopped else { return }
         if late { giveUp() }
         guard !late, asked == number else { return refresh() }
         lastRead = Date()

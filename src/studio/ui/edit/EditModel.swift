@@ -93,9 +93,17 @@ final class EditModel: ObservableObject {
 
     var shownFields: [EditField] {
         (catalog?.fields ?? []).filter {
-            FieldTab.of($0.id.group) == tab &&
+            $0.isNamed && FieldTab.of($0.id.group) == tab &&
                 (visibility == .all || $0.isHidden == (visibility == .hidden))
         }
+    }
+
+    /// What locks most of a group. Said once above it, and in a row only where it differs.
+    func commonBlock(_ group: String) -> EditField.Block? {
+        let blocks = shownFields.filter { $0.id.group == group }.compactMap(\.block)
+        let counts = Dictionary(blocks.map { ($0, 1) }, uniquingKeysWith: +)
+        guard let most = counts.values.max(), most > 1 else { return nil }
+        return blocks.first { counts[$0] == most }
     }
 
     func age(_ subject: EditSubject) -> Int {
@@ -177,19 +185,19 @@ final class EditModel: ObservableObject {
 
     /// Why the job cannot be undone now.
     func obstacle(_ job: EditJob) -> String? {
-        guard !job.isUndone else { return "이미 복구했습니다" }
+        guard !job.isUndone else { return "복구함" }
         guard let subject = subjects.first(where: { $0.id == job.subject }) else {
-            return "선수를 찾을 수 없습니다"
+            return "선수 없음"
         }
         let fields = Set(job.changes.map(\.field))
         if let later = jobs.last(where: {
             $0.id > job.id && $0.subject == job.subject && !$0.isUndone &&
                 !fields.isDisjoint(with: $0.changes.map(\.field))
         }) {
-            return "나중 편집(\(later.id)번)을 먼저 복구해야 합니다"
+            return "\(later.id)번 먼저 복구"
         }
         guard job.changes.allSatisfy({ subject.values[$0.field] == $0.after }) else {
-            return "그 뒤에 값이 바뀌었습니다"
+            return "그 뒤에 값이 바뀜"
         }
         return nil
     }

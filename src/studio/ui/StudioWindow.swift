@@ -8,7 +8,7 @@ enum Screen: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .comparePlayers: return "선수 비교"
-        case .editPlayer: return "선수 편집"
+        case .editPlayer: return "선수 편집 (모의)"
         }
     }
 
@@ -43,9 +43,14 @@ struct StudioWindow: View {
                     // Not the status bar: nothing here belongs to the game it speaks of.
                     EditScreen(model: editor)
                 } else {
-                    StatusBar(model: model)
-                    Divider()
-                    CompareScreen(model: model)
+                    VStack(spacing: 0) {
+                        StatusBar(model: model)
+                        Divider()
+                        CompareScreen(model: model)
+                    }
+                    // The game is only asked while something on screen needs it.
+                    .onAppear { model.start() }
+                    .onDisappear { model.stop() }
                 }
             }
             .navigationTitle(navigation.screen?.title ?? "OOTP Studio")

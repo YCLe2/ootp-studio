@@ -11,8 +11,6 @@ struct StudioApp: App {
     var body: some Scene {
         Window("OOTP Studio", id: "main") {
             StudioWindow(model: model, editor: editor, navigation: navigation)
-                .onAppear { model.start() }
-                .onDisappear { model.stop() }
         }
         .defaultSize(width: 1180, height: 780)
         .windowResizability(.contentMinSize)

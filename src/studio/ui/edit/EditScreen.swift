@@ -86,7 +86,7 @@ struct SubjectList: View {
             }
             Divider()
             HStack {
-                Text("\(found.count)명").monospacedDigit().foregroundStyle(.secondary)
+                Text("모의 선수 \(found.count)명").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 Button("이전 선수", systemImage: "chevron.up") { model.step(-1) }
                     .keyboardShortcut("[").help("이전 선수 (⌘[)")
@@ -203,11 +203,10 @@ struct FieldTable: View {
                     VStack(spacing: 0) {
                         ForEach(Array(fields.enumerated()), id: \.element.id) { place, field in
                             if place == 0 || fields[place - 1].id.group != field.id.group {
-                                Text(field.id.group).font(.callout.bold())
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 3)
+                                GroupHeader(name: field.id.group, block: model.commonBlock(field.id.group))
                             }
-                            FieldRow(model: model, field: field, value: subject.values[field.id])
+                            FieldRow(model: model, field: field, value: subject.values[field.id],
+                                     showsBlock: field.block != model.commonBlock(field.id.group))
                         }
                     }
                     .padding(.bottom, 8)
@@ -218,10 +217,28 @@ struct FieldTable: View {
     }
 }
 
+struct GroupHeader: View {
+    let name: String
+    let block: EditField.Block?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(name).font(.callout.bold())
+            if let block {
+                Label("잠긴 항목: \(block.long)", systemImage: "lock").font(.caption)
+                    .foregroundStyle(.secondary).lineLimit(1).help(block.long)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 3)
+    }
+}
+
 struct FieldRow: View {
     @ObservedObject var model: EditModel
     let field: EditField
     let value: Int?
+    let showsBlock: Bool
 
     var body: some View {
         let entry = model.entry(field.id)
@@ -259,14 +276,16 @@ struct FieldRow: View {
                 .frame(width: 72)
                 .accessibilityLabel("\(field.id.name) 변경 예정 내부값")
         } else {
-            Image(systemName: "lock").foregroundStyle(.tertiary).accessibilityLabel("편집할 수 없음")
+            Image(systemName: "lock").foregroundStyle(.tertiary)
+                .help(field.block?.long ?? "")
+                .accessibilityLabel("잠김. \(field.block?.long ?? "")")
         }
     }
 
     @ViewBuilder private func note(_ entry: Entry) -> some View {
         switch (field.support, entry) {
-        case (.blocked(let reason), _):
-            Text(reason).foregroundStyle(.secondary).help(reason)
+        case (.blocked(let block), _):
+            Text(showsBlock ? block.short : "").foregroundStyle(.secondary).help(block.long)
         case (.editable, .wrong(let reason)):
             Label(reason, systemImage: "exclamationmark.circle").foregroundStyle(.red).help(reason)
         case (.editable, .same):
@@ -307,7 +326,7 @@ struct ChangeStrip: View {
             Group {
                 if let job = model.undoingJob { UndoPreview(model: model, job: job) } else { pending }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(width: 262).frame(maxHeight: .infinity, alignment: .topLeading)
             Divider()
             History(model: model)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -355,7 +374,7 @@ struct UndoPreview: View {
             Text("복구 미리보기 · \(job.id)번").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(job.changes) { Text(EditText.line($0, undo: true)).monospacedDigit() }
             Text("기록한 원래 값으로 되돌립니다. 다른 항목은 바꾸지 않습니다.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack {
                 Button("취소") { model.cancelUndo() }.keyboardShortcut(.cancelAction)
@@ -393,15 +412,16 @@ struct History: View {
             Text("\(job.id)").foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
             VStack(alignment: .leading, spacing: 0) {
                 Text(job.changes.map { EditText.line($0) }.joined(separator: ", ")).lineLimit(1)
-                    .strikethrough(job.isUndone)
-                Text(model.name(job.subject) + (job.isUndone ? " · 복구함" : obstacle.map { " · \($0)" } ?? ""))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.name(job.subject)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            .help(obstacle ?? "")
+            .foregroundStyle(job.isUndone ? .secondary : .primary)
             Spacer(minLength: 4)
-            if !job.isUndone {
+            // In the place of the button, so that it is clear why there is none.
+            if let obstacle {
+                Text(obstacle).font(.caption).foregroundStyle(.secondary).fixedSize()
+            } else {
                 Button("복구…") { model.previewUndo(job) }.controlSize(.small)
-                    .disabled(obstacle != nil || model.undoing == job.id).fixedSize()
+                    .disabled(model.undoing == job.id).fixedSize()
             }
         }
         .monospacedDigit()

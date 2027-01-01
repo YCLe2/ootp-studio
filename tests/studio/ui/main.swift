@@ -531,8 +531,9 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     check(places[.speed]!.isHidden == false && places[.workEthic]!.isHidden)
     check(places[.speed]!.rule!.range == 1...250 && places[.workEthic]!.rule!.range == 1...200)
     // A quoted cell with commas does not shift the ones after it.
-    check(places[FieldID(group: "계약", name: "메이저 계약")]!.support == .blocked("아직 편집 대상이 아님"))
-    check(places[FieldID(group: "투구", name: "피홈런 억제")]!.support == .blocked("미검증: 부분 확인"))
+    check(places[FieldID(group: "계약", name: "메이저 계약")]!.support == .blocked(EditField.Block(level: "확인")))
+    check(places[FieldID(group: "투구", name: "피홈런 억제")]!.support == .blocked(EditField.Block(level: "부분 확인")))
+    check(Set(["확인", "부분 확인", "정적 근거만", "추정"].map { EditField.Block(level: $0).short }).count == 4)
     check(FieldCatalog.cells("a,\"b,\"\"c\"\"\",d\n") == [["a", "b,\"c\"", "d"]])
     check(FieldCatalog.cells("a,\"b") == nil)
     check(Set(catalog.fields.map { FieldTab.of($0.id.group) }) == Set(FieldTab.allCases))
@@ -579,7 +580,21 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     editor.visibility = .open
     check(editor.shownFields.map(\.id.group) == Array(repeating: "주루", count: 4))
     editor.visibility = .all
-    check(editor.shownFields.count == 15)
+    check(editor.shownFields.count == 10)
+    // Those without a name stay in the catalog, and are on no tab.
+    check(editor.catalog!.fields.filter { !$0.isNamed }.count == 5)
+    var shown = 0
+    for tab in FieldTab.allCases {
+        editor.tab = tab
+        check(editor.shownFields.allSatisfy(\.isNamed), tab.rawValue)
+        shown += editor.shownFields.count
+    }
+    check(shown == editor.catalog!.fields.count - 5)
+    // What locks most of a group is said once.
+    editor.tab = .batting
+    let common = editor.commonBlock("타격")
+    check(common != nil && editor.shownFields.filter { $0.id.group == "타격" && $0.block == common }.count > 1)
+    check(editor.commonBlock("없는 분류") == nil)
 }
 
 @MainActor func testEntries() {
@@ -639,7 +654,7 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     check(editor.jobs.map(\.id) == [1, 2, 3, 4] && !editor.hasEntries(editor.selected!))
     check(editor.selected!.values.filter { start[$0.key] != $0.value }.count == 2)
     // The value is that of the first again, but the later ones come first.
-    check(editor.obstacle(editor.jobs[0])!.contains("3번"))
+    check(editor.obstacle(editor.jobs[0]) == "3번 먼저 복구")
     editor.previewUndo(editor.jobs[0])
     check(editor.undoing == nil)
     check(editor.obstacle(editor.jobs[3]) == nil) // another field does not matter
@@ -660,6 +675,105 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
         check(editor.jobs[job].isUndone && editor.obstacle(editor.jobs[job]) != nil)
     }
     check(editor.selected!.values == start && value(editor, .workEthic) == 232)
+}
+
+// MARK: Screens and the game
+
+/// The game is asked while the comparison is on screen and at no other time.
+@MainActor func testLifecycle() {
+    game_reset()
+    let model = CompareModel(reader: GameReader(ask: game_ask, user: nil))
+    model.interval = 0.05
+    let editor = openEditor()
+    let navigation = Navigation()
+    navigation.screen = .editPlayer
+    let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 960, height: 600),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: StudioWindow(model: model, editor: editor, navigation: navigation))
+    window.orderFront(nil)
+    spin(0.4)
+    check(game_requests() == 0 && model.link == .connecting, "the editor first: \(game_requests()) requests")
+
+    func go(_ screen: Screen) { navigation.screen = screen; spin(0.1) }
+    /// Nothing is under way and nothing starts.
+    func expectQuiet(line: Int = #line) {
+        wait(line: line) { !model.isReading }
+        let before = game_requests()
+        spin(0.4)
+        check(game_requests() == before, "\(game_requests() - before) requests behind the editor", line: line)
+        check(model.save == nil && model.roster == nil && model.comparison == nil && model.lastRead == nil &&
+              model.link == .connecting, "something old is left", line: line)
+    }
+    go(.comparePlayers)
+    wait { model.link == .connected }
+    model.choose(player(model, REGULAR))
+    model.choose(player(model, BENCH))
+    wait { model.comparison != nil }
+    go(.editPlayer)
+    expectQuiet()
+
+    // Back and forth quickly: one timer, and never two requests at once.
+    for _ in 0..<5 { go(.comparePlayers); go(.editPlayer) }
+    expectQuiet()
+    go(.comparePlayers)
+    wait { model.comparison != nil } // the choice is still there, and was checked again
+    check(model.hasBoth && model.notice == nil)
+    model.interval = 0.2
+    for _ in 0..<4 { model.start() }
+    settle(model)
+    let before = game_requests()
+    spin(1.1)
+    let readings = Double(game_requests() - before) / 3 // hello, roster and stats
+    check((3...6).contains(readings), "\(readings) readings in 1.1 s with one timer of 0.2 s")
+
+    // An answer that comes after the screen was left shows nothing and asks nothing.
+    var shown = 0
+    let watch = model.$comparison.dropFirst().sink { if $0 != nil { shown += 1 } }
+    for back in [false, true] {
+        game_hold_stats(true)
+        settle(model)
+        model.refresh()
+        let held = game_requests()
+        wait { game_requests() >= held }
+        spin(0.2)
+        go(.editPlayer)
+        shown = 0
+        model.refresh() // asked for by something else: not while stopped
+        check(model.link == .connecting)
+        if !back { model.patience = 0.05 } // and too late as well
+        if back { game_set_identity(8, 18, 20310714); go(.comparePlayers) } // another save meanwhile
+        check(model.comparison == nil && model.save == nil)
+        game_hold_stats(false)
+        if back {
+            wait { model.link == .connected }
+            settle(model)
+            expectEmpty(model)
+            check(shown == 0 && model.save?.identity.generation == 8 && model.notice == Messages.notice(.save))
+        } else {
+            expectQuiet()
+            check(shown == 0 && model.hasBoth)
+            let quiet = game_requests()
+            model.refresh()
+            spin(0.1)
+            check(game_requests() == quiet)
+            model.patience = 3
+            go(.comparePlayers)
+            wait { model.comparison != nil }
+        }
+    }
+    watch.cancel()
+
+    // Gone from the game while the editor was open: nothing of it comes back.
+    go(.editPlayer)
+    game_disconnect(true)
+    go(.comparePlayers)
+    wait { model.link == .disconnected }
+    check(model.save == nil && model.roster == nil && model.query.basis == nil)
+    game_disconnect(false)
+    go(.editPlayer)
+    expectQuiet()
+    window.close()
 }
 
 // MARK: Windows
@@ -715,7 +829,12 @@ final class TestWindow: NSWindow {
         try! bitmap.representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: pictures).appendingPathComponent(name + ".png"))
     }
+    window.contentView = nil
     window.close()
+    spin(0.05)
+    model.stop() // as its screen has gone, and on again for the next picture
+    model.start()
+    settle(model)
 }
 
 @MainActor func testWindows() {
@@ -849,6 +968,7 @@ MainActor.assumeIsolated {
     testFinding()
     testEntries()
     testUndoing()
+    testLifecycle()
     testWindows()
     testEditorWindows()
     testKeys()
