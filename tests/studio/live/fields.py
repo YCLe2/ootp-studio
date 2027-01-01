@@ -45,12 +45,16 @@ def single(value):
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
-def shown_general(value):
-    """UTILITY_FUNCTIONS::get_rating_value on the 20-80 scale; it does not stop at 80."""
-    return 0 if value == 0 else max(20, 20 + 5 * rounded((value - 1) / (200 / 12)))
+def shown_general(value, scale="20-80", capped=False):
+    """UTILITY_FUNCTIONS::get_rating_value. Without the setting that caps it, it does not stop at the top."""
+    if value == 0:
+        return 0
+    low, high, shown = (20, 80, 20 + 5 * rounded((value - 1) / (200 / 12))) if scale == "20-80" else \
+        (1, 100, 1 + int((value - 1) / 2))
+    return max(low, min(shown, high) if capped else shown)
 
 
-def shown_ability(value):
+def shown_ability(value, scale="20-80", capped=False):
     """UTILITY_FUNCTIONS::get_rating_value_new: 600 bent into 250, then the above."""
     if value == 0:
         return 0
@@ -61,7 +65,7 @@ def shown_ability(value):
         if value < high:
             span = 149 if low == 1 else 100 if low == 500 else high - low
             part = single((value - low) / span)
-            return shown_general(max(1, rounded(single(end * part) + (1 - part) * start)))
+            return shown_general(max(1, rounded(single(end * part) + (1 - part) * start)), scale, capped)
     raise AssertionError(value)
 
 

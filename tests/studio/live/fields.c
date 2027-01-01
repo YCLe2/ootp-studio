@@ -5,7 +5,7 @@
  * Create the file OOTP_TEST_LOAD.dump to ask for a copy; OOTP_TEST_LOAD.fields is
  * the result: for each player the ID and then RECORD bytes. OOTP_TEST_LOAD.averages holds,
  * from the same moment, whether ratings are shown relative to a league, the number of that
- * league and LEAGUE_AVERAGE_RATINGS of every league in hexadecimal (scale.py reads it).
+ * league, whether shown ratings stop at the top of their scale, and LEAGUE_AVERAGE_RATINGS of every league in hexadecimal (scale.py reads it).
  */
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
@@ -29,6 +29,7 @@ enum {
     WORLD_LEAGUE_COUNT = 0x26c,
     WORLD_RELATIVE = 0x421,        /* asked by PLAYER::calculate_view_ratings */
     WORLD_RELATIVE_LEAGUE = 0x424,
+    WORLD_CAPPED = 0x470,          /* asked by UTILITY_FUNCTIONS::get_rating_value */
     LEAGUE_DELETED = 0x39,
     LEAGUE_ID = 0x4e80,
     LEAGUE_AVERAGES = 0x2328,      /* filled by LEAGUE::calc_averages */
@@ -49,16 +50,17 @@ static void dump_averages(const char *path, uint64_t database)
 {
     uint64_t world = 0, leagues = 0;
     int32_t count = 0, base = 0;
-    uint8_t relative = 0;
+    uint8_t relative = 0, capped = 0;
     if (!copy(database + WORLD, &world, 8) || !copy(world + WORLD_LEAGUES, &leagues, 8) ||
         !copy(world + WORLD_LEAGUE_COUNT, &count, 4) ||
         !copy(world + WORLD_RELATIVE, &relative, 1) ||
+        !copy(world + WORLD_CAPPED, &capped, 1) ||
         !copy(world + WORLD_RELATIVE_LEAGUE, &base, 4))
         return;
     FILE *file = fopen(path, "w");
     if (file == NULL)
         return;
-    fprintf(file, "relative %d league %d\n", relative, base);
+    fprintf(file, "relative %d league %d capped %d\n", relative, base, capped);
     for (int32_t i = 0; i < count; i++) {
         uint64_t league = 0;
         uint8_t deleted, averages[AVERAGES];

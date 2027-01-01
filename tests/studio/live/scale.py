@@ -1,11 +1,13 @@
-"""Checks how 27.6.90 turns stored abilities into shown ones when they are shown relative
-to a league. Isolated game only; nothing in the product uses this.
+"""Checks how 27.6.90 turns stored abilities into shown ones, relative to a league or not.
+Isolated game only; nothing in the product uses this.
 
-usage: python3 -I scale.py BEFORE AFTER EXPORT_FOLDER --league NUMBER [--left-out COUNT] [--also FILE]
+usage: python3 -I scale.py BEFORE AFTER EXPORT_FOLDER (--league NUMBER | --off) [--scale 20-80 | 1-100]
+                           [--left-out COUNT] [--also FILE]
        python3 -I scale.py --test       made-up numbers only
 BEFORE and AFTER each name a pair made by fields.c, NAME.copy and NAME.averages, from right
-before and right after the game exported EXPORT_FOLDER (import_export/csv) on the 20 to 80
-scale. NUMBER is the league that the game's own settings page names, looked up by hand.
+before and right after the game exported EXPORT_FOLDER (import_export/csv). Looked up by hand
+on the game's own settings page: NUMBER is the league it shows ratings relative to, --off says
+that there is none, and --scale is the scale of all its ratings.
 Who may be missing from the export follows from the copy: the game leaves out whoever it has
 marked (see LEFT_OUT), in every table alike. COUNT says how many that should be, 0 if not
 given, so that a surprise is noticed. FILE names others that one table lacks, each with its
@@ -41,7 +43,7 @@ import sys
 import tempfile
 
 FIELDS = runpy.run_path(str(pathlib.Path(__file__).with_name("fields.py")), run_name="fields")
-shown_ability, single = FIELDS["shown_ability"], FIELDS["single"]
+shown_ability, shown_general, single = FIELDS["shown_ability"], FIELDS["shown_general"], FIELDS["single"]
 
 AVERAGES = 0x1d8
 # In LEAGUE_AVERAGE_RATINGS: the average, its type, and the spread (a double).
@@ -60,7 +62,9 @@ WANTED = {(group, name + side) for group, names in (
     for name in names for side in SIDES[group]}
 # Where the copies for the screen are, by the start of the 14 or 12 bytes they are made from.
 SCREEN = {0xa84: 0xa30, 0xa92: 0xa3e, 0xaa0: 0xa4c, 0xb1a: 0xad2, 0xb26: 0xade, 0xb32: 0xaea}
-SHOWN = {0.0, *(float(value) for value in range(20, 100, 5))}  # all that the scale can come to
+# All that a scale can come to, and its top. Only a setting of the game keeps ratings from passing the top.
+SHOWN = {"20-80": ({0.0, *(float(value) for value in range(20, 100, 5))}, 80),
+         "1-100": ({float(value) for value in range(126)}, 100)}
 OK, DIFFERENT, NOTHING, PARTLY, MOMENT = range(5)
 
 
@@ -151,19 +155,24 @@ def grounded(value, ground_balls):
 
 
 def internal(name, stored, ground_balls, average, spread):
-    value = scaled(stored, average, spread)
+    """average None: not relative to a league. Ground balls count even then."""
+    value = stored if average is None else scaled(stored, average, spread)
     return grounded(value, ground_balls) if name == "피홈런 억제" else value
 
 
-def shown(name, stored, ground_balls, average, spread):
-    return shown_ability(internal(name, stored, ground_balls, average, spread))
-
-
 def read_averages(lines, league):
-    """The averages and spreads of the league the ratings are shown relative to."""
+    """The averages and spreads of the league the ratings are shown relative to (league None:
+    to none), and whether they stop at the top of the scale, None in files made before that
+    was noted."""
     words = lines[0].split() if lines else []
-    if len(words) != 4 or words[0] != "relative" or words[2] != "league":
+    if len(words) not in (4, 6) or words[0::2] != ["relative", "league", "capped"][:len(words) // 2] or \
+            not {*words[1::4]} <= {"0", "1"}:
         raise Unusable("평균표 파일이 아니다")
+    capped = words[5] == "1" if words[5:] else None
+    if league is None:
+        if words[1] != "0":
+            raise Unusable("리그 상대평가가 꺼져 있지 않다")
+        return {name: (None, None) for name in PLACES}, capped
     if words[1] != "1":
         # Also while LEAGUE::calc_averages runs: it switches the setting off and on again.
         raise Unusable("리그 상대평가가 켜져 있지 않다")
@@ -188,7 +197,7 @@ def read_averages(lines, league):
         if not 1 <= average <= 600 or not (math.isfinite(spread) and 0 < spread <= 600):
             raise Unusable(f"평균표의 값이 정상이 아니다: {name}")
         found[name] = average, spread
-    return found
+    return found, capped
 
 
 def relative_fields(catalog):
@@ -232,7 +241,7 @@ def read_export(path, players, columns):
     return lines, {"CSV에 없음": len(set(players) - seen), "칸 수가 다름": len(shifted)}
 
 
-def compare(row, name, players, lines, averages):
+def compare(row, name, players, lines, averages, scale, capped):
     """What became of every player in one field, and who was compared."""
     offset, found, compared = int(row["위치"], 16), collections.Counter(), set()
     start = max(place for place in SCREEN if place <= offset)
@@ -241,40 +250,45 @@ def compare(row, name, players, lines, averages):
         if out is None:
             found["빈 값"] += 1
             continue
-        if out not in SHOWN:
+        if out not in SHOWN[scale][0]:
             found["잘못된 값"] += 1
             continue
         stored = struct.unpack_from("<h", players[player], offset)[0]
         made = internal(name, stored, players[player][GROUND_BALL], *averages[name])
         found["대조"] += 1
         compared.add(player)
-        found["척도만"] += shown_ability(stored) != out
-        found["다름"] += shown_ability(made) != out
+        found["척도만"] += shown_ability(stored, scale, capped) != out
+        found["다름"] += shown_ability(made, scale, capped) != out
         found["화면용"] += struct.unpack_from("<h", players[player], SCREEN[start] + offset - start)[0] == made
     return found, compared
 
 
-def ranges(offset, name, players, averages):
+def ranges(offset, name, players, averages, scale, capped):
     """How many players went through each part of the formula, and how many would be shown
     otherwise if the average were one higher."""
     average, spread = averages[name]
-    low = effect(average) < 775.0
+    low = average is not None and effect(average) < 775.0
     found = collections.Counter()
     for record in players.values():
         stored, ground = struct.unpack_from("<h", record, offset)[0], record[GROUND_BALL]
         found["0"] += stored == 0
-        found["평균까지"] += 0 < stored <= average
-        found["500까지"] += average < stored <= 500
+        found["평균까지"] += 0 < stored <= (average or 0)
+        found["500까지"] += (average or 0) < stored <= 500
         found["500 초과"] += stored > 500
         found["낮은 평균"] += low and stored > average
-        found["평균 +1"] += shown(name, stored, ground, average + 1, spread) != shown(name, stored, ground, average, spread)
+        value = internal(name, stored, ground, average, spread)
+        out = shown_ability(value, scale, capped)
+        found["평균 +1"] += average is not None and \
+            shown_ability(internal(name, stored, ground, average + 1, spread), scale, capped) != out
+        found["맨 아래"] += out == shown_ability(1, scale, capped)
+        found["상한 위"] += shown_ability(value, scale) > SHOWN[scale][1]
     return found
 
 
 def left_out(table, looks, also):
     """The players who should be missing from a table: marked in both copies, or named."""
     marked = [{player for player, record in players.items() if any(record[at] for at in LEFT_OUT)}
-              for players, _ in looks]
+              for players, *_ in looks]
     return marked[0] & marked[1] | also.get(table, set())
 
 
@@ -295,12 +309,12 @@ def read_also(path, tables, players):
     return also
 
 
-def moments(rows, catalog, before, after, tables):
+def moments(rows, catalog, before, after, tables, scale):
     """Signs that the copies and the export are not of one moment. The fields that no league
     has to do with tell this from a wrong formula."""
     players, others = before[0], after[0]
-    if before[1] != after[1]:
-        yield "내보내기 앞뒤의 평균표가 다르다"
+    if before[1:] != after[1:]:
+        yield "내보내기 앞뒤의 평균표나 설정이 다르다"
     if set(players) != set(others):
         yield f"내보내기 앞뒤의 선수가 다르다: {len(set(players) ^ set(others))}명"
     places = [int(row["위치"], 16) for row in rows]
@@ -319,26 +333,26 @@ def moments(rows, catalog, before, after, tables):
     for row in known:
         form, at = FIELDS["TYPES"][row["자료형"]], int(row["위치"], 16)
         wrong |= {player for player, line in tables[row["내보내기 표"]][0].items()
-                  if FIELDS["shown_general"](struct.unpack_from(form, others[player], at)[0])
+                  if shown_general(struct.unpack_from(form, others[player], at)[0], scale, after[2])
                   != FIELDS["number"](line[row["내보내기 열"]])}
     if wrong:
         yield f"평균과 상관없는 필드도 CSV와 다르다: {len(wrong)}명"
 
 
-def study(catalog, before, after, folder, league, count=0, also=None):
+def study(catalog, before, after, folder, league, count=0, also=None, scale="20-80"):
     """Prints the comparison and returns the exit status. before and after: paths without endings."""
     rows = relative_fields(catalog)
     looks = []
     for name in (before, after):
         try:
             players, repeated = FIELDS["read_copy"](f"{name}.copy")
-            averages = read_averages(pathlib.Path(f"{name}.averages").read_text().splitlines(), league)
+            averages, capped = read_averages(pathlib.Path(f"{name}.averages").read_text().splitlines(), league)
         except (OSError, UnicodeDecodeError) as error:
             raise Unusable(f"읽을 수 없다: {error.__class__.__name__}") from None
         if repeated or not players:
             raise Unusable(f"복사한 기록에 번호가 겹치거나 선수가 없다: {repeated}")
-        looks.append((players, averages))
-    players, averages = looks[1]
+        looks.append((players, averages, capped))
+    players, averages, capped = looks[1]
     tables = {}
     for table in sorted({row["내보내기 표"] for row in rows}):
         columns = [row["내보내기 열"] for row in catalog if row["내보내기 표"] == table and
@@ -356,14 +370,17 @@ def study(catalog, before, after, folder, league, count=0, also=None):
     marked = left_out("", looks, {})
     if len(marked) != count:
         raise Unusable(f"게임이 빼는 선수가 미리 적은 {count}명이 아니라 {len(marked)}명이다")
-    for name, (average, spread) in averages.items():
+    print(f"척도 {scale} · 상대평가", "끔" if league is None else "켬", "· 상한",
+          {None: "기록 없음(넘을 수 있다고 본다)", False: "넘을 수 있음", True: "에서 멈춤"}[capped])
+    for name, (average, spread) in averages.items() if league is not None else ():
         print(f"{name}: 리그 {league} 평균 {average}, 흩어짐 {spread:.1f}")
 
     print("필드 | 대조 | 제외 | 빈 값 | 잘못된 값 | 척도만 적용하면 다름 | 리그 평균까지 적용하면 다름 | 화면용 사본과 같음")
     different = invalid = 0
     short = {}
     for row in rows:
-        found, compared = compare(row, row["필드"].split(" (")[0], players, tables[row["내보내기 표"]][0], averages)
+        found, compared = compare(row, row["필드"].split(" (")[0], players, tables[row["내보내기 표"]][0],
+                                  averages, scale, capped)
         out = set(players) - compared
         print(row["필드"], found["대조"], len(out), found["빈 값"], found["잘못된 값"], found["척도만"], found["다름"],
               found["화면용"], sep=" | ")
@@ -374,14 +391,19 @@ def study(catalog, before, after, folder, league, count=0, also=None):
         if out != wanted[row["내보내기 표"]]:
             short[row["필드"]] = len(out - wanted[row["내보내기 표"]]), len(wanted[row["내보내기 표"]] - out)
     print(f"대조한 필드 {len(rows)}개")
-    print("식의 구간 | 0 | 평균까지 | 500까지 | 500 초과 | 400보다 낮은 평균의 위쪽 | 평균이 1 높으면 표시값이 달라짐")
+    print("식의 구간 | 0 | 평균까지 | 500까지 | 500 초과 | 400보다 낮은 평균의 위쪽 | 평균이 1 높으면 표시값이 달라짐 | "
+          "척도의 맨 아래 | 척도의 상한을 넘음")
     for row in rows:
         there = {player: players[player] for player in tables[row["내보내기 표"]][0]}
-        found = ranges(int(row["위치"], 16), row["필드"].split(" (")[0], there, averages)
-        print(row["필드"], *(found[part] for part in ("0", "평균까지", "500까지", "500 초과", "낮은 평균", "평균 +1")), sep=" | ")
+        found = ranges(int(row["위치"], 16), row["필드"].split(" (")[0], there, averages, scale, capped)
+        print(row["필드"], *(found[part] for part in ("0", "평균까지", "500까지", "500 초과", "낮은 평균", "평균 +1",
+                                                      "맨 아래", "상한 위")), sep=" | ")
+    balls = [players[player][GROUND_BALL] for player in tables["players_pitching"][0]]
+    print("땅볼 성향 |", *(f"{name} {sum(low <= ball <= high for ball in balls)}명" for name, low, high in (
+        ("0", 0, 0), ("1~26(하한)", 1, 26), ("27~81", 27, 81), ("82 이상(상한)", 82, 255))))
     if invalid:
         raise Unusable(f"나올 수 없는 값이 있다: {invalid}개")
-    signs = list(moments(rows, catalog, *looks, tables))
+    signs = list(moments(rows, catalog, *looks, tables, scale))
     if signs:
         print("판정: 시점 불일치.", *signs)
         return MOMENT
@@ -462,14 +484,24 @@ def test_averages():
         struct.pack_into("<i", table, at, value)
     for at in range(0xb0, AVERAGES, 8):
         struct.pack_into("<d", table, at, at)
-    assert read_averages(["relative 1 league 7", "7 " + table.hex()], 7) == {
+    assert read_averages(["relative 1 league 7", "7 " + table.hex()], 7) == ({
         "갭": (411, 0xb8), "파워": (412, 0xc0), "선구안": (413, 0xc8), "삼진 회피": (414, 0xd0),
-        "피홈런 억제": (415, 0xf0), "제구": (416, 0xf8), "BABIP": (417, 0x1b8), "피BABIP": (418, 0x1c0)}
+        "피홈런 억제": (415, 0xf0), "제구": (416, 0xf8), "BABIP": (417, 0x1b8), "피BABIP": (418, 0x1c0)}, None)
     head, other, line = "relative 1 league 7", "3 " + "00" * AVERAGES, "7 " + table_of().hex()
-    assert set(read_averages([head, other, line], 7).values()) == {(410, 45.5)}
+    assert set(read_averages([head, other, line], 7)[0].values()) == {(410, 45.5)}
+    for capped in (False, True):
+        assert read_averages([f"{head} capped {capped:d}", line], 7)[1] is capped
+        assert read_averages([f"relative 0 league 7 capped {capped:d}"], None) == ({name: (None, None) for name in PLACES}, capped)
+    for lines in ([head, line], [f"{head} capped 0", line], [], ["relative 2 league 7"]):
+        try:
+            read_averages(lines, None)
+        except Unusable:
+            continue
+        raise AssertionError(lines)
     wrong = [[], ["player 1"], ["relative 0 league 7", line], [head], [head, other], [head, line[:-2]],
              [head, line + "00"], [head, line, line], [head, line.replace("7 ", "x ", 1)], [head, line[:-1] + "g"],
-             [head, line, "3"], ["relative 1 league 3", other, line]]
+             [head, line, "3"], ["relative 1 league 3", other, line],
+             [head + " capped 2", line], [head + " capped", line], [head + " other 1", line]]
     for average, spread in ((0, 40.0), (-3, 40.0), (601, 40.0), (410, 0.0), (410, -1.0), (410, math.nan),
                             (410, math.inf), (410, 1e9)):
         for name, (at, form, place) in PLACES.items():  # one bad ability is enough
@@ -517,11 +549,12 @@ def test_study():
         folder = pathlib.Path(folder)
 
         def run(after=players, changed=lambda name, text: text, table=None, late=None, left_out=0, league=7,
-                before=players, fields=catalog, also=None):
-            for name, people, numbers in (("a", before, table or table_of()), ("b", after, late or table or table_of())):
+                before=players, fields=catalog, also=None, scale="20-80", head="relative 1 league 7", late_head=None):
+            for name, people, numbers, first in (("a", before, table or table_of(), head),
+                                                  ("b", after, late or table or table_of(), late_head or head)):
                 (folder / f"{name}.copy").write_bytes(
                     b"".join(struct.pack("<i", player) + record for player, record in people.items()))
-                (folder / f"{name}.averages").write_text("relative 1 league 7\n7 " + numbers.hex() + "\n")
+                (folder / f"{name}.averages").write_text(f"{first}\n7 {numbers.hex()}\n")
             for name in names:
                 text = io.StringIO()
                 writer = csv.DictWriter(text, ["player_id", *columns[name]], lineterminator="\n")
@@ -530,7 +563,7 @@ def test_study():
                 (folder / f"{name}.csv").write_text(changed(name, text.getvalue()))
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
-                code = judged(fields, folder / "a", folder / "b", folder, league, left_out, also)
+                code = judged(fields, folder / "a", folder / "b", folder, league, left_out, also, scale)
             assert ("모두 맞음" in said.getvalue()) == (code == OK), said.getvalue()
             return code, said.getvalue()
 
@@ -543,7 +576,7 @@ def test_study():
         # 599 players worth 1 to 599: 410 up to the average, 90 up to 500 and 99 above it.
         assert said.count(" | 0 | 410 | 90 | 99 | 0 | ") == 24
         low = {name: (390, 45.5) for name in PLACES}
-        assert ranges(int(rows[0]["위치"], 16), "갭", players, low)["낮은 평균"] == 209
+        assert ranges(int(rows[0]["위치"], 16), "갭", players, low, "20-80", False)["낮은 평균"] == 209
         assert all(f"{row['필드']} | 599 | 0 | 0 | 0 | " in said for row in rows) and said.count(" | 0 | 599\n") == 24
         for name in names:
             # Nobody left: no success. Somebody left out: another verdict, unless it was said before.
@@ -576,6 +609,34 @@ def test_study():
                 cells = now[300].split(",")
                 return [*now[:300], ",".join([*cells[:-1], str(int(cells[-1]) + 5)]), *now[301:]]
             assert run(changed=part(name, older))[0] == MOMENT
+        # Each scale, stopping at its top or not, relative to a league or not: right only as what it is.
+        def as_shown(scale, capped, off):
+            """The export the game would have made with these settings."""
+            def change(name, text):
+                out = io.StringIO()
+                writer = csv.DictWriter(out, ["player_id", *columns[name]], lineterminator="\n")
+                writer.writeheader()
+                for player, record in players.items():
+                    line = {"player_id": player}
+                    for row in rows + known:
+                        if row["내보내기 표"] == name:
+                            value = struct.unpack_from(FIELDS["TYPES"][row["자료형"]], record, int(row["위치"], 16))[0]
+                            ability = row["필드"].split(" (")[0]
+                            line[row["내보내기 열"]] = shown_general(value, scale, capped) if row in known else shown_ability(
+                                internal(ability, value, record[GROUND_BALL], *((None, None) if off else averages[ability])),
+                                scale, capped)
+                    writer.writerow(line)
+                return out.getvalue()
+            return change
+        settings = [(scale, capped, off) for scale in SHOWN for capped in (False, True) for off in (False, True)]
+        for made in settings:
+            for asked in settings:
+                if sum(one != other for one, other in zip(made, asked)) > 1:
+                    continue  # the nearest are the hardest to tell apart
+                code = run(changed=as_shown(*made), head=f"relative {1 - asked[2]} league 7 capped {asked[1]:d}",
+                           league=None if asked[2] else 7, scale=asked[0])[0]
+                assert (code == OK) == (made == asked), (made, asked, code)
+        assert run(head="relative 1 league 7 capped 0", late_head="relative 1 league 7 capped 1")[0] == MOMENT
         both = lambda name, text: "\n".join(text.splitlines()[:-5]) + "\n"
         assert run(changed=both)[0] == PARTLY and run(changed=both, left_out=5)[0] == NOTHING
         # Marked by the game, by any of the three marks: the very same players have to be missing.
@@ -657,13 +718,16 @@ def main():
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("folder")
-    parser.add_argument("--league", type=int, required=True)
+    league = parser.add_mutually_exclusive_group(required=True)
+    league.add_argument("--league", type=int)
+    league.add_argument("--off", action="store_true")
+    parser.add_argument("--scale", choices=[*SHOWN], default="20-80")
     parser.add_argument("--left-out", type=int, default=0)
     parser.add_argument("--also")
     asked = parser.parse_args()
     with open(FIELDS["CATALOG"], encoding="utf-8", newline="") as file:
         catalog = list(csv.DictReader(file))
-    return judged(catalog, asked.before, asked.after, asked.folder, asked.league, asked.left_out, asked.also)
+    return judged(catalog, asked.before, asked.after, asked.folder, asked.league, asked.left_out, asked.also, asked.scale)
 
 
 if __name__ == "__main__":
