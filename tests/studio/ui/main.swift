@@ -505,6 +505,277 @@ func states(_ comparison: Comparison?) -> [StudioRecordState] {
     check(model.statsRefusal == .refused(STUDIO_READONLY_TOO_MANY_LINES))
 }
 
+// MARK: Editor
+
+let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
+
+@MainActor func openEditor() -> EditModel {
+    let editor = MockPlayers.model(catalog: catalogURL)
+    check(editor.catalog != nil && editor.found.count == 14)
+    return editor
+}
+
+@MainActor func type(_ editor: EditModel, _ field: FieldID, _ text: String) {
+    editor.setText(text, field)
+}
+
+@MainActor func value(_ editor: EditModel, _ field: FieldID) -> Int? { editor.selected?.values[field] }
+
+/// Only what is verified and has a rule can be edited; a damaged catalog offers nothing.
+@MainActor func testCatalog() {
+    let text = try! String(contentsOf: catalogURL, encoding: .utf8)
+    let catalog = FieldCatalog(csv: text)!
+    check(catalog.fields.count == text.split(whereSeparator: \.isNewline).count - 1)
+    check(catalog.fields.filter { $0.rule != nil }.map(\.id) == [.speed, .workEthic])
+    let places = Dictionary(uniqueKeysWithValues: catalog.fields.map { ($0.id, $0) })
+    check(places[.speed]!.isHidden == false && places[.workEthic]!.isHidden)
+    check(places[.speed]!.rule!.range == 1...250 && places[.workEthic]!.rule!.range == 1...200)
+    // A quoted cell with commas does not shift the ones after it.
+    check(places[FieldID(group: "계약", name: "메이저 계약")]!.support == .blocked(EditField.Block(level: "확인")))
+    check(places[FieldID(group: "투구", name: "피홈런 억제")]!.support == .blocked(EditField.Block(level: "부분 확인")))
+    check(Set(["확인", "부분 확인", "정적 근거만", "추정"].map { EditField.Block(level: $0).short }).count == 4)
+    check(FieldCatalog.cells("a,\"b,\"\"c\"\"\",d\n") == [["a", "b,\"c\"", "d"]])
+    check(FieldCatalog.cells("a,\"b") == nil)
+    check(Set(catalog.fields.map { FieldTab.of($0.id.group) }) == Set(FieldTab.allCases))
+
+    let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+    let speed = lines.first { $0.hasPrefix("주루,스피드,") }!
+    func with(_ line: String) -> FieldCatalog? { FieldCatalog(csv: lines[0] + "\n" + line) }
+    check(with(speed)!.fields[0].rule != nil)
+    // No longer verified: blocked although there is a rule.
+    check(with(speed.replacingOccurrences(of: ",확인,미검증", with: ",추정,미검증"))!.fields[0].rule == nil)
+    check(with(speed.replacingOccurrences(of: "27.6.90", with: "27.6.91")) == nil)
+    check(with(speed.replacingOccurrences(of: ",공개,", with: ",,")) == nil)
+    check(with(speed + ",") == nil && with(speed + "\n" + speed) == nil)
+    check(FieldCatalog(csv: "") == nil && FieldCatalog(csv: lines[0]) == nil)
+    check(FieldCatalog(csv: lines.dropFirst().joined(separator: "\n")) == nil)
+    for url in [nil, URL(fileURLWithPath: "/nowhere/fields.csv")] {
+        let editor = MockPlayers.model(catalog: url)
+        check(editor.catalog == nil && editor.found.isEmpty && editor.selected == nil && !editor.canApply)
+    }
+}
+
+@MainActor func testFinding() {
+    let editor = openEditor()
+    check(editor.selected?.name == "김도윤" && editor.age(editor.selected!) == 29)
+    check(editor.age(editor.subjects[3]) == 30) // his birthday is still to come
+    for (text, names) in [("dufresne", ["Marcus Dufresne"]), ("9003", ["이하람"]), ("  강노을 ", ["강노을"]),
+                          ("들판 투수", ["강노을", "문가람"]), ("없는 선수", [])] {
+        editor.search = text
+        check(editor.found.map(\.name) == names, text)
+    }
+    editor.step(1)
+    editor.chooseFirst()
+    check(editor.selected?.name == "김도윤") // nobody found, nobody else chosen
+    editor.search = "들판 투수"
+    editor.step(1) // he is not in the list: to its first
+    check(editor.selected?.name == "강노을")
+    editor.step(1); editor.step(1)
+    check(editor.selected?.name == "문가람")
+    editor.step(-5)
+    check(editor.selected?.name == "강노을")
+
+    editor.visibility = .hidden
+    check(editor.shownFields.allSatisfy(\.isHidden) && editor.shownFields.contains { $0.id == .workEthic })
+    editor.visibility = .open
+    check(editor.shownFields.map(\.id.group) == Array(repeating: "주루", count: 4))
+    editor.visibility = .all
+    check(editor.shownFields.count == 10)
+    // Those without a name stay in the catalog, and are on no tab.
+    check(editor.catalog!.fields.filter { !$0.isNamed }.count == 5)
+    var shown = 0
+    for tab in FieldTab.allCases {
+        editor.tab = tab
+        check(editor.shownFields.allSatisfy(\.isNamed), tab.rawValue)
+        shown += editor.shownFields.count
+    }
+    check(shown == editor.catalog!.fields.count - 5)
+    // What locks most of a group is said once.
+    editor.tab = .batting
+    let common = editor.commonBlock("타격")
+    check(common != nil && editor.shownFields.filter { $0.id.group == "타격" && $0.block == common }.count > 1)
+    check(editor.commonBlock("없는 분류") == nil)
+}
+
+@MainActor func testEntries() {
+    let editor = openEditor()
+    check(editor.entry(.speed) == .none && !editor.canApply)
+    type(editor, .speed, " 200 ")
+    check(editor.entry(.speed) == .change(FieldChange(field: .speed, before: 187, after: 200)))
+    check(editor.canApply && value(editor, .speed) == 187)
+    for text in ["0", "251", "-5", "+5", "1.5", "12a", "２００", " ", "99999999999999999999"] {
+        type(editor, .speed, text)
+        guard case .wrong(let reason) = editor.entry(.speed) else { check(false, text); return }
+        check(reason.contains("1~250") && !editor.canApply && editor.hasWrong(editor.selected!), text)
+        editor.applyToMock()
+        check(editor.jobs.isEmpty && value(editor, .speed) == 187)
+    }
+    // One wrong entry holds back the right ones too.
+    type(editor, .workEthic, "150")
+    check(editor.changes(editor.selected!).count == 1 && !editor.canApply)
+    type(editor, .speed, "187")
+    check(editor.entry(.speed) == .same && editor.canApply)
+    for (text, isWrong) in [("1", false), ("250", false)] {
+        type(editor, .speed, text)
+        check(editor.hasWrong(editor.selected!) == isWrong, text)
+    }
+    type(editor, .workEthic, "201")
+    check(editor.hasWrong(editor.selected!))
+
+    // Kept for this player, and not taken to another.
+    editor.step(1)
+    check(editor.text(.speed).isEmpty && !editor.hasEntries(editor.selected!))
+    editor.step(-1)
+    check(editor.text(.speed) == "250" && editor.hasEntries(editor.selected!))
+    editor.reset()
+    check(!editor.hasEntries(editor.selected!) && editor.entry(.workEthic) == .none)
+    type(editor, .speed, "9")
+    type(editor, .speed, "")
+    check(!editor.hasEntries(editor.selected!))
+
+    // A blocked field takes nothing in.
+    for field in editor.catalog!.fields where field.rule == nil {
+        type(editor, field.id, "1")
+        check(editor.entry(field.id) == .none)
+    }
+    check(!editor.hasEntries(editor.selected!))
+}
+
+@MainActor func testUndoing() {
+    let editor = openEditor()
+    editor.step(1) // work ethic 232, above what may be entered
+    let start = editor.selected!.values
+    for text in ["100", "50", "100"] {
+        type(editor, .workEthic, text)
+        editor.applyToMock()
+    }
+    type(editor, .speed, "10")
+    editor.applyToMock()
+    check(editor.jobs.map(\.id) == [1, 2, 3, 4] && !editor.hasEntries(editor.selected!))
+    check(editor.selected!.values.filter { start[$0.key] != $0.value }.count == 2)
+    // The value is that of the first again, but the later ones come first.
+    check(editor.obstacle(editor.jobs[0]) == "3번 먼저 복구")
+    editor.previewUndo(editor.jobs[0])
+    check(editor.undoing == nil)
+    check(editor.obstacle(editor.jobs[3]) == nil) // another field does not matter
+
+    editor.step(1)
+    editor.previewUndo(editor.jobs[2]) // also from another player
+    check(editor.selected?.name == "박서진" && editor.undoing == 3 && value(editor, .workEthic) == 100)
+    check(EditText.line(editor.undoingJob!.changes[0], undo: true) == "성실성 100 → 50 (−50)")
+    editor.cancelUndo()
+    editor.undoInMock()
+    check(value(editor, .workEthic) == 100 && !editor.jobs[2].isUndone)
+    editor.previewUndo(editor.jobs[2])
+    editor.step(1) // the preview does not stay for another player
+    check(editor.undoing == nil)
+    for job in [2, 1, 0, 3] {
+        editor.previewUndo(editor.jobs[job])
+        editor.undoInMock()
+        check(editor.jobs[job].isUndone && editor.obstacle(editor.jobs[job]) != nil)
+    }
+    check(editor.selected!.values == start && value(editor, .workEthic) == 232)
+}
+
+// MARK: Screens and the game
+
+/// The game is asked while the comparison is on screen and at no other time.
+@MainActor func testLifecycle() {
+    game_reset()
+    let model = CompareModel(reader: GameReader(ask: game_ask, user: nil))
+    model.interval = 0.05
+    let editor = openEditor()
+    let navigation = Navigation()
+    navigation.screen = .editPlayer
+    let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 960, height: 600),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: StudioWindow(model: model, editor: editor, navigation: navigation))
+    window.orderFront(nil)
+    spin(0.4)
+    check(game_requests() == 0 && model.link == .connecting, "the editor first: \(game_requests()) requests")
+
+    func go(_ screen: Screen) { navigation.screen = screen; spin(0.1) }
+    /// Nothing is under way and nothing starts.
+    func expectQuiet(line: Int = #line) {
+        wait(line: line) { !model.isReading }
+        let before = game_requests()
+        spin(0.4)
+        check(game_requests() == before, "\(game_requests() - before) requests behind the editor", line: line)
+        check(model.save == nil && model.roster == nil && model.comparison == nil && model.lastRead == nil &&
+              model.link == .connecting, "something old is left", line: line)
+    }
+    go(.comparePlayers)
+    wait { model.link == .connected }
+    model.choose(player(model, REGULAR))
+    model.choose(player(model, BENCH))
+    wait { model.comparison != nil }
+    go(.editPlayer)
+    expectQuiet()
+
+    // Back and forth quickly: one timer, and never two requests at once.
+    for _ in 0..<5 { go(.comparePlayers); go(.editPlayer) }
+    expectQuiet()
+    go(.comparePlayers)
+    wait { model.comparison != nil } // the choice is still there, and was checked again
+    check(model.hasBoth && model.notice == nil)
+    model.interval = 0.2
+    for _ in 0..<4 { model.start() }
+    settle(model)
+    let before = game_requests()
+    spin(1.1)
+    let readings = Double(game_requests() - before) / 3 // hello, roster and stats
+    check((3...6).contains(readings), "\(readings) readings in 1.1 s with one timer of 0.2 s")
+
+    // An answer that comes after the screen was left shows nothing and asks nothing.
+    var shown = 0
+    let watch = model.$comparison.dropFirst().sink { if $0 != nil { shown += 1 } }
+    for back in [false, true] {
+        game_hold_stats(true)
+        settle(model)
+        model.refresh()
+        let held = game_requests()
+        wait { game_requests() >= held }
+        spin(0.2)
+        go(.editPlayer)
+        shown = 0
+        model.refresh() // asked for by something else: not while stopped
+        check(model.link == .connecting)
+        if !back { model.patience = 0.05 } // and too late as well
+        if back { game_set_identity(8, 18, 20310714); go(.comparePlayers) } // another save meanwhile
+        check(model.comparison == nil && model.save == nil)
+        game_hold_stats(false)
+        if back {
+            wait { model.link == .connected }
+            settle(model)
+            expectEmpty(model)
+            check(shown == 0 && model.save?.identity.generation == 8 && model.notice == Messages.notice(.save))
+        } else {
+            expectQuiet()
+            check(shown == 0 && model.hasBoth)
+            let quiet = game_requests()
+            model.refresh()
+            spin(0.1)
+            check(game_requests() == quiet)
+            model.patience = 3
+            go(.comparePlayers)
+            wait { model.comparison != nil }
+        }
+    }
+    watch.cancel()
+
+    // Gone from the game while the editor was open: nothing of it comes back.
+    go(.editPlayer)
+    game_disconnect(true)
+    go(.comparePlayers)
+    wait { model.link == .disconnected }
+    check(model.save == nil && model.roster == nil && model.query.basis == nil)
+    game_disconnect(false)
+    go(.editPlayer)
+    expectQuiet()
+    window.close()
+}
+
 // MARK: Windows
 
 let pictures = CommandLine.arguments.dropFirst().first
@@ -516,12 +787,15 @@ final class TestWindow: NSWindow {
 
 /// Lays the window out at a size, checks that it fits, and draws it.
 @MainActor func show(_ model: CompareModel, _ name: String, width: CGFloat, height: CGFloat,
-                     dark: Bool = false) {
+                     dark: Bool = false, editor: EditModel? = nil) {
     let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    let navigation = Navigation()
+    if editor != nil { navigation.screen = .editPlayer }
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    let host = NSHostingView(rootView: StudioWindow(model: model))
+    let host = NSHostingView(rootView: StudioWindow(
+        model: model, editor: editor ?? MockPlayers.model(catalog: nil), navigation: navigation))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     spin(0.2) // The tool bar comes only now and makes the window taller.
@@ -555,7 +829,12 @@ final class TestWindow: NSWindow {
         try! bitmap.representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: pictures).appendingPathComponent(name + ".png"))
     }
+    window.contentView = nil
     window.close()
+    spin(0.05)
+    model.stop() // as its screen has gone, and on again for the next picture
+    model.start()
+    settle(model)
 }
 
 @MainActor func testWindows() {
@@ -585,6 +864,93 @@ final class TestWindow: NSWindow {
     show(changed, "disconnected", width: 960, height: 600)
 }
 
+/// Real key presses, through the window to whatever has the keyboard.
+@MainActor func testKeys() {
+    let editor = openEditor()
+    let navigation = Navigation()
+    navigation.screen = .editPlayer
+    let window = TestWindow(contentRect: NSRect(x: -4000, y: 0, width: 1180, height: 780),
+                            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: StudioWindow(model: open(), editor: editor, navigation: navigation))
+    window.contentView = host
+    window.orderFront(nil)
+    spin(0.3)
+    func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+        if !(flags.contains(.command) && window.performKeyEquivalent(with: event)) { window.sendEvent(event) }
+        spin(0.05)
+    }
+    func typeKeys(_ text: String) { for letter in text { press(String(letter), 0) } }
+
+    press("]", 30, .command)
+    check(editor.selected?.name == "박서진", "next")
+    press("[", 33, .command)
+    check(editor.selected?.name == "김도윤", "previous")
+    press("f", 3, .command)
+    check(window.firstResponder is NSTextView, "search has the keyboard")
+    press("\u{F701}", 125, [.function, .numericPad])
+    check(editor.selected?.name == "박서진", "down")
+    press("\u{F700}", 126, [.function, .numericPad])
+    check(editor.selected?.name == "김도윤", "up")
+    typeKeys("duf")
+    check(editor.search == "duf", editor.search)
+    press("\r", 36)
+    check(editor.selected?.name == "Marcus Dufresne", "return")
+    press("\t", 48) // on to the first field that can be edited
+    typeKeys("99")
+    check(editor.text(.speed) == "99", "tab, then \(editor.text(.speed))")
+    press("\r", 36, .command)
+    check(value(editor, .speed) == 99 && editor.jobs.count == 1, "apply")
+    editor.previewUndo(editor.jobs[0])
+    spin(0.05)
+    press("\u{1B}", 53)
+    check(editor.undoing == nil && value(editor, .speed) == 99, "escape")
+    type(editor, .speed, "5")
+    spin(0.05)
+    press("\u{7F}", 51, .command)
+    check(!editor.hasEntries(editor.selected!), "reset")
+    window.close()
+}
+
+@MainActor func testEditorWindows() {
+    // Every name fits in the narrowest window.
+    for field in openEditor().catalog!.fields {
+        let width = (field.id.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
+        check(width <= Column.name, "\(field.id.name): \(width)")
+    }
+    let model = open()
+    let editor = openEditor()
+    show(model, "editor-start", width: 1180, height: 780, editor: editor)
+    editor.step(1)
+    type(editor, .workEthic, "180")
+    editor.applyToMock()
+    type(editor, .workEthic, "120")
+    editor.applyToMock()
+    editor.step(2)
+    type(editor, .speed, "300")
+    editor.step(-3)
+    type(editor, .speed, "210")
+    type(editor, .workEthic, "96")
+    show(model, "editor-changes", width: 1180, height: 780, editor: editor)
+    show(model, "editor-changes-dark", width: 1180, height: 780, dark: true, editor: editor)
+    show(model, "editor-smallest", width: 960, height: 600, editor: editor)
+    show(model, "editor-large-dark", width: 1700, height: 1050, dark: true, editor: editor)
+    editor.step(3)
+    show(model, "editor-wrong", width: 1180, height: 780, editor: editor)
+    editor.previewUndo(editor.jobs[1])
+    show(model, "editor-undo", width: 1180, height: 780, editor: editor)
+    editor.cancelUndo()
+    editor.search = "castellanos"
+    editor.chooseFirst()
+    editor.tab = .batting
+    show(model, "editor-blocked", width: 960, height: 600, dark: true, editor: editor)
+    show(model, "editor-no-catalog", width: 960, height: 600, editor: MockPlayers.model(catalog: nil))
+}
+
 MainActor.assumeIsolated {
     _ = NSApplication.shared
     testConnection()
@@ -598,6 +964,13 @@ MainActor.assumeIsolated {
     testTimeouts()
     testDuplicates()
     testInvalidation()
+    testCatalog()
+    testFinding()
+    testEntries()
+    testUndoing()
+    testLifecycle()
     testWindows()
+    testEditorWindows()
+    testKeys()
     print("studio ui: ok")
 }

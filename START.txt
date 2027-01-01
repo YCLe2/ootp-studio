@@ -25,7 +25,7 @@ Claude Code는 claude-opus-5-6을 명시한다. 다른 모델로 자동 대체�
   build.sh, install/       빌드와 배포
   tools/                   개발 도구
 
-src/studio는 조회 전용 연결, 선수 검색, 선수 비교 계산과 화면까지 구현했다. 편집은 아직 없다.
+src/studio는 조회 전용 연결, 선수 검색, 선수 비교 계산과 화면까지 구현했다. 편집은 지어낸 선수를 쓰는 모의 화면만 있고 게임에 쓰지 않는다.
 새 앱은 tools/build-studio-app.sh, 게임 연결부는 tools/build-studio-host.sh로 빌드한다. 둘 다 설치하지 않는다.
 기존 build.sh는 이전 다중 리그 엔진을 빌드하므로 새 Studio 배포에 사용하지 않는다.
 기존 자동 진행 코드는 의존성을 확인하며 분리한다. 새 작업에서 호출하지 않는다.
