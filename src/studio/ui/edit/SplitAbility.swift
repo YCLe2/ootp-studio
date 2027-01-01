@@ -121,6 +121,13 @@ struct SplitAbility: Equatable {
         return Preview(after: new, rounding: new.overall - kept)
     }
 
+    /// The batting fields of the table that hold the three whole values. The ratio has none.
+    static func fields(_ name: String) -> [(part: Part, id: FieldID)] {
+        [(Part.overall, ""), (.left, " (좌투수 상대)"), (.right, " (우투수 상대)")].map {
+            ($0.0, FieldID(group: "타격", name: name + $0.1))
+        }
+    }
+
     subscript(part: Part) -> Double {
         switch part {
         case .overall: Double(overall)
