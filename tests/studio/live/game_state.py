@@ -8,6 +8,7 @@ Two conditions stay apart and editing needs both:
   Held     proof that the game cannot change its data while we look and write.
            No way to get one is known, so every edit is refused today.
 """
+import datetime
 from dataclasses import dataclass, fields, replace
 
 BUILD = "27.6.90"
@@ -48,20 +49,44 @@ class Held:
     until: int
 
 
-def one(reading):
-    """What a single look says. IDLE only means that nothing speaks against it."""
-    for field in fields(reading):
+def is_day(date):
+    """A day of the calendar written as YYYYMMDD. Which years a game may reach is not known."""
+    if not 1000_00_00 < date < 10000_00_00:
+        return False
+    try:
+        datetime.date(date // 10000, date // 100 % 100, date % 100)
+    except ValueError:
+        return False
+    return True
+
+
+# What cannot be a value at all: times, counts and the numbers of a page or a session are never
+# below zero, and a session starts at 1. How high they may go is not known, so nothing is said
+# about that. live, load and speed have a meaning below, where a value we do not know is UNKNOWN.
+LOWEST = {"time": 0, "loops": 0, "session": 1, "games": 0, "page": 0, "windows": 0, "jobs": 0}
+
+
+def valid(reading):
+    """Whether this is a look at all. Asked of every one before anything is calculated with it."""
+    if type(reading) is not Reading:
+        return False
+    for field in fields(Reading):
         value = getattr(reading, field.name)
         wanted = str if field.name == "build" else bool if field.name.startswith("save") else int
-        if type(value) is not wanted:
-            return UNKNOWN
-    if reading.build != BUILD:
+        if type(value) is not wanted or wanted is int and value < LOWEST.get(field.name, value):
+            return False
+    return reading.build == BUILD and is_day(reading.date)
+
+
+def one(reading):
+    """What a single look says. IDLE only means that nothing speaks against it."""
+    if type(reading) is Reading and valid(replace(reading, date=20000101)) and reading.load in (0, 1):
+        return (CLOSED, LOADING)[reading.load]  # There need not be a day yet.
+    if not valid(reading):
         return UNKNOWN
-    if reading.load in (0, 1):
-        return (CLOSED, LOADING)[reading.load]
     if reading.load not in (2, 3):  # Failed, or a value we do not know.
         return UNKNOWN
-    if reading.live not in (0, 1) or reading.games < 0 or reading.jobs < 0 or reading.page < 0:
+    if reading.live not in (0, 1):
         return UNKNOWN
     if reading.save_started:
         return SAVING
@@ -80,11 +105,13 @@ def one(reading):
 
 def judge(readings):
     """What the game does, from looks that cover WINDOW_MS. Every doubt ends in UNKNOWN."""
-    if not readings:
+    if type(readings) not in (list, tuple) or not readings:
         return UNKNOWN
     last = one(readings[-1])
     if last != IDLE:
         return last
+    if not all(map(valid, readings)):  # Before the first subtraction below.
+        return UNKNOWN
     times = [reading.time for reading in readings]
     gaps = [after - before for before, after in zip(times, times[1:])]
     if times[-1] - times[0] < WINDOW_MS or any(not 0 < gap <= GAP_MS for gap in gaps):
@@ -113,11 +140,12 @@ def refusals(readings, held=None, locked=None):
     found, state = [], judge(readings)
     if state != IDLE:
         found.append(f"상태: {state}")
-    if type(held) is not Held:
+    if type(held) is not Held or type(held.since) is not int or type(held.until) is not int or \
+            not 0 <= held.since < held.until:
         found.append("동시 변경을 막을 방법이 없음")
     elif state == IDLE:
         before = readings[-1]
-        if locked is None or not held.since <= locked.time < held.until or \
+        if not valid(locked) or not held.since <= locked.time < held.until or \
                 not before.time <= held.since <= before.time + GAP_MS:
             found.append("막은 뒤에 다시 확인하지 않음")
         elif replace(locked, time=0, loops=0) != replace(before, time=0, loops=0) or \
@@ -159,7 +187,45 @@ def test_states():
         for bad in (None, "x" if field.name != "build" else 1):
             if field.name != "time":
                 assert judge(then(quiet(), **{field.name: bad})) == UNKNOWN, field.name
-    assert judge(then(quiet(), time=None)) == UNKNOWN
+
+
+def test_bad_input():
+    """Whatever is handed over, the answer is a refusal and never an exception."""
+    base, held = quiet(), Held(1605, 2000)
+    inside = replace(base[-1], time=1610)
+    assert refusals(base, held, inside) == []
+    bad = [{field.name: value} for field in fields(Reading)
+           for value in (None, "x", 1.0, [], float("nan"), *([True] if field.type is int else [1]))
+           if not (field.name == "build" and value == BUILD)]
+    bad += [{name: -1} for name in ("time", "loops", "session", "games", "page", "windows", "jobs")] + [{"session": 0}]
+    bad += [{"date": date} for date in (0, 1, -20260401, 20260001, 20261301, 20260400, 20260230, 20270229, 260401,
+                                     120260401)]
+    bad += [{"load": 4}, {"load": -1}, {"live": 2}, {"live": -1}]
+    for values in bad:
+        for place in (0, 1, len(base) // 2, len(base) - 2, len(base) - 1):
+            readings = [*base[:place], replace(base[place], **values), *base[place + 1:]]
+            assert judge(readings) == UNKNOWN, (values, place)
+            assert refusals(readings, held, inside) == ["상태: 판정 불가"], (values, place)
+        assert judge([replace(reading, **values) for reading in base]) == UNKNOWN, values
+        assert refusals(base, held, replace(inside, **values)) in (
+            ["막은 뒤에 다시 확인하지 않음"], ["막는 사이에 바뀜"]), values
+    for junk in (None, 0, "x", {}, {"time": 1}, held):  # A look that is missing or is none.
+        for place in (0, len(base) // 2, len(base) - 1):
+            assert judge([*base[:place], junk, *base[place + 1:]]) == UNKNOWN, (junk, place)
+        assert refusals(base, held, junk) == ["막은 뒤에 다시 확인하지 않음"], junk
+        assert judge(junk) == UNKNOWN and refusals(junk, held, inside) == ["상태: 판정 불가"]
+    for since, until in ((None, 2000), (1605, None), ("x", 2000), (1605.0, 2000), (True, 2000), (1605, 1605),
+                         (2000, 1605), (-1, 2000)):
+        assert refusals(base, Held(since, until), inside) == ["동시 변경을 막을 방법이 없음"]
+    # Order and distance in time.
+    assert judge(base[::-1]) == judge([base[1], base[0], *base[2:]]) == judge([base[0], *base]) == UNKNOWN
+    assert judge([*base[:-1], replace(base[-1], time=base[-2].time + GAP_MS + 1)]) == UNKNOWN
+    assert judge([*base[:-1], replace(base[-1], time=base[-2].time + GAP_MS)]) == IDLE
+    # There is no day before a save is open; that is a state and no fault.
+    assert judge(quiet(load=0, date=0)) == CLOSED and judge(quiet(load=1, date=0)) == LOADING
+    # High values are not refused for being high: no limit is known.
+    assert judge(quiet(page=10 ** 6, session=2 ** 40, speed=10 ** 6)) == IDLE
+    assert judge(quiet(jobs=10 ** 6)) == WORKERS and judge(quiet(games=10 ** 6)) == GAME
 
 
 def test_over_time():
@@ -214,6 +280,6 @@ def test_blind_spot():
     assert refusals(quiet()) != []
 
 
-for test in (test_states, test_over_time, test_two_conditions, test_blind_spot):
+for test in (test_states, test_bad_input, test_over_time, test_two_conditions, test_blind_spot):
     test()
 print("game state table (model only): ok")
