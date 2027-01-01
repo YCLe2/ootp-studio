@@ -207,6 +207,10 @@ struct FieldTable: View {
                 ScrollView {
                     // Not lazy, so that the tab key reaches the fields out of sight.
                     VStack(spacing: 0) {
+                        if fields.contains(where: { LeagueScale.ability(of: $0.id) != nil }) {
+                            LeagueStrip(model: model)
+                            Divider()
+                        }
                         if model.tab == .batting, model.visibility != .hidden {
                             SplitSection(model: model, subject: subject)
                         }
@@ -215,6 +219,7 @@ struct FieldTable: View {
                                 GroupHeader(name: field.id.group, block: model.commonBlock(field.id.group))
                             }
                             FieldRow(model: model, field: field, value: subject.values[field.id],
+                                     converted: model.converted(field.id, subject),
                                      showsBlock: field.block != model.commonBlock(field.id.group))
                         }
                     }
@@ -247,6 +252,7 @@ struct FieldRow: View {
     @ObservedObject var model: EditModel
     let field: EditField
     let value: Int?
+    let converted: LeagueReading.Converted?
     let showsBlock: Bool
 
     var body: some View {
@@ -292,6 +298,16 @@ struct FieldRow: View {
     }
 
     @ViewBuilder private func note(_ entry: Entry) -> some View {
+        switch converted {
+        case .shown(let shown)?:
+            Text("환산 \(shown)").help("지어낸 기준 리그로 계산한 값입니다. \(LeagueStrip.meaning)")
+        case .missing(let missing)?:
+            Text("환산 –").foregroundStyle(.secondary).help(missing.text)
+        case nil: status(entry)
+        }
+    }
+
+    @ViewBuilder private func status(_ entry: Entry) -> some View {
         switch (field.support, entry) {
         case (.blocked(let block), _):
             Text(showsBlock ? block.short : "").foregroundStyle(.secondary).help(block.long)

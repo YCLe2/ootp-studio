@@ -47,3 +47,21 @@ void studio_ui_select(StudioTeamView *view, const int32_t *ids, size_t count)
     for (size_t i = 0; i < count; i++)
         (void)studio_team_view_select(view, ids[i]);
 }
+
+StudioUIAbility studio_ui_ability(const StudioLeagueScale *league, uint32_t i)
+{
+    return (StudioUIAbility){league->abilities[i].average, league->abilities[i].spread};
+}
+
+void studio_ui_set_ability(StudioLeagueScale *league, uint32_t i, StudioUIAbility ability)
+{
+    league->abilities[i].average = ability.average;
+    league->abilities[i].spread = ability.spread;
+}
+
+const char *studio_ui_scale_name(const StudioLeagueScale *league) { return league->name; }
+
+void studio_ui_set_scale_name(StudioLeagueScale *league, const char *name)
+{
+    strlcpy(league->name, name, sizeof league->name);
+}

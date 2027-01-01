@@ -112,6 +112,20 @@ final class EditModel: ObservableObject {
         selection = self.subjects.first?.id
     }
 
+    // MARK: The made-up league
+
+    @Published var mockLeague = MockLeague.first
+    private var save: StudioReadonlyIdentity {
+        StudioReadonlyIdentity(generation: 1, organization_id: 1, team_id: 1, date: date)
+    }
+    var identity: SaveIdentity { SaveIdentity(save) }
+    var league: LeagueReading { mockLeague.reading(save) }
+
+    /// Nil for a field that is not shown relative to a league.
+    func converted(_ field: FieldID, _ subject: EditSubject) -> LeagueReading.Converted? {
+        league.converted(field, in: subject.values, now: identity)
+    }
+
     // MARK: Finding
 
     var found: [EditSubject] {

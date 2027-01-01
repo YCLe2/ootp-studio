@@ -14,11 +14,13 @@ ui=$!
 trap 'kill "$ui" 2>/dev/null || true; rm -f "$ui_out"' EXIT
 (
     studio_tmp=$(mktemp -d)
-    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view" "$studio_tmp/stats_view" "$studio_tmp/compare"; rmdir "$studio_tmp"' EXIT
+    trap 'rm -f "$studio_tmp/eligibility" "$studio_tmp/readonly" "$studio_tmp/league" "$studio_tmp/team_context" "$studio_tmp/game_host" "$studio_tmp/game_host_threads" "$studio_tmp/team_view" "$studio_tmp/stats_view" "$studio_tmp/compare"; rmdir "$studio_tmp"' EXIT
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc tests/studio/integration/eligibility.c -o "$studio_tmp/eligibility"
     "$studio_tmp/eligibility"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c tests/studio/integration/readonly.c -o "$studio_tmp/readonly"
     "$studio_tmp/readonly"
+    clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/league.c tests/studio/integration/league.c -o "$studio_tmp/league"
+    "$studio_tmp/league"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c tests/studio/integration/team_context.c -o "$studio_tmp/team_context"
     "$studio_tmp/team_context"
     clang -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc src/studio/shared/connection/readonly.c src/studio/shared/connection/team_context.c src/studio/shared/connection/game_host.c tests/studio/integration/game_host.c -o "$studio_tmp/game_host"

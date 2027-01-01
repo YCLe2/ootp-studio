@@ -48,6 +48,25 @@ if grep -rnE 'studio_ui_field|FieldReader|FieldModel|client_fields|READONLY_FIEL
     echo "studio ui: the Assistant uses the Editor's fields" >&2
     exit 1
 fi
+# Only the mock editor converts with a league: nothing reads or shows one of a real save.
+if grep -rnE 'League(Scale|Reading|Strip)|MockLeague|studio_league|STUDIO_SCALE_|connection/league' src/studio |
+    grep -vE '^src/studio/(shared/connection/league\.[ch]|ui/bridge\.[ch]|ui/edit/(LeagueScale|LeagueStrip|MockLeague|EditModel|EditScreen)\.swift):'; then
+    echo "studio ui: a league is used outside the mock editor" >&2
+    exit 1
+fi
+# The same conversion as the model that was compared with the game.
+python3 -I - > "$tmp/league" <<'P'
+import runpy
+model = runpy.run_path("tests/studio/live/scale.py")
+scaled, grounded, shown = (model[name] for name in ("scaled", "grounded", "shown_ability"))
+for average, spread in ((410, 37.42582407499276), (390, 50.0), (400, 49.5), (353, 23.4), (161, 35.0), (1, 0.5), (600, 600.0), (499, 71.3)):
+    for raw in range(0, 651):
+        value = scaled(raw, average, spread)
+        balls = (0, 1, 26, 27, 54, 55, 80, 81, 99)[raw % 9]
+        ground = grounded(value, balls)
+        print(average, repr(spread), raw, value, shown(value), balls, ground, shown(ground), sep="|")
+P
+export OOTP_TEST_LEAGUE=$tmp/league
 OOTP_TEST_SHOWN=$(python3 -I -c '
 import runpy
 fields = runpy.run_path("tests/studio/live/fields.py")
