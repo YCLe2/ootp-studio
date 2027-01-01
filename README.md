@@ -10,8 +10,8 @@ KBO를 제외한 리그의 구단을 운영하는 사용자를 위한 OOTP 27 �
 
 - [제품 범위](plan/01-scope/product.txt)와 [폴더 안내](START.txt)
 - [1단계 조사](plan/01-scope/phase1.txt)와 [통신 함수 분류](src/studio/shared/connection/calls.csv)
-- [작업 기록](reviews/worklog.md)
-- [협업 절차](AGENTS.md)와 [Claude 작업 지침](CLAUDE.md)
+- 작업 기록: [Editor](reviews/worklog/editor.md), [Assistant](reviews/worklog/assistant.md), [2027-01-01까지](reviews/worklog.md)
+- [역할 분담과 협업 절차](AGENTS.md), [구현 절차](CLAUDE.md)
 
 ## 로컬 검사
 
