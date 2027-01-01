@@ -1073,7 +1073,36 @@ struct SameNumbers: RandomNumberGenerator {
     settle(model)
 }
 
-/// The host's list is the catalog's confirmed fields, and the formulas are the game's.
+/// Power is read from the game and edited for made-up players. Neither side gets at the other.
+@MainActor func testSplitApart() {
+    let model = openFields(), editor = openEditor()
+    model.setTab(.batting)
+    choose(model, REGULAR)
+    let power = SplitAbility.fields("파워").map(\.id)
+    let raws = model.rows.map(\.raw), asked = game_field_requests()
+    let real = power.map { id in model.rows.first { $0.id == id }!.raw }
+    check(real.count == 3 && !editor.subjects.contains { $0.id == REGULAR })
+    let start = editor.subjects
+    editor.tab = .batting
+    editor.setSplit("300", .overall)
+    editor.applySplitToMock()
+    check(editor.jobs.count == 1 && editor.subjects != start)
+    check(model.rows.map(\.raw) == raws && game_field_requests() == asked)
+    let edited = editor.subjects
+    model.refresh()
+    settle(model)
+    check(model.rows.map(\.raw) == raws && editor.subjects == edited)
+    game_reset()
+    // What may only be read raw has no edit of one value, where a job takes all four together.
+    for field in editor.catalog!.fields where field.reading == .allowed && field.conversion == .unknown {
+        editor.setText("300", field.id)
+        check(field.rule == nil && editor.subjects == edited, field.id.name)
+        editor.applyToMock()
+        check(editor.subjects == edited && editor.jobs.count == 1, field.id.name)
+    }
+}
+
+/// The host's list is what the catalog allows to be read, and the formulas are the game's.
 @MainActor func testFieldList() {
     let catalog = FieldCatalog(at: catalogURL)!
     let text = try! String(contentsOf: catalogURL, encoding: .utf8)
@@ -1084,16 +1113,25 @@ struct SameNumbers: RandomNumberGenerator {
         var count: UInt32 = 0
         let list = studio_readonly_fields(tab.group!, &count)!
         let sent = (0..<Int(count)).map { list[$0] }
-        let wanted = catalog.fields.filter { FieldTab.of($0.id.group) == tab && $0.isConfirmed }
+        let wanted = catalog.fields.filter { FieldTab.of($0.id.group) == tab && $0.reading == .allowed }
         check(Set(sent.map { Int($0.place) }) == Set(wanted.map(\.place)) && sent.count == wanted.count, tab.rawValue)
         check(sent.allSatisfy { sizes[Int($0.place)] == ($0.size == 1 ? "u8" : "s16") }, tab.rawValue)
         check(wanted.allSatisfy { $0.isNamed && !$0.id.group.contains("잠재") }, tab.rawValue)
     }
     check(FieldTab.contract.group == nil && FieldTab.other.group == nil)
     let places = Dictionary(uniqueKeysWithValues: catalog.fields.map { ($0.id, $0) })
-    check(places[.speed]!.formula == .general && places[.workEthic]!.formula == nil)
-    check(places[FieldID(group: "타격", name: "삼진 회피")]!.formula == .ability)
-    check(places[FieldID(group: "타격", name: "파워")]!.formula == nil) // the formula is known not to fit
+    check(places[.speed]!.conversion == .formula(.general) && places[.workEthic]!.conversion == .none)
+    check(places[FieldID(group: "타격", name: "삼진 회피")]!.conversion == .formula(.ability))
+    // Read, but never converted: the formula is known not to fit. And still not to be edited.
+    let rawOnly = catalog.fields.filter { $0.reading == .allowed && $0.conversion == .unknown }
+    check(Set(rawOnly.map { $0.id.name.components(separatedBy: " (")[0] })
+        == ["파워", "갭", "선구안", "BABIP", "제구", "피홈런 억제", "피BABIP"] && rawOnly.count == 21)
+    check(rawOnly.allSatisfy { $0.rule == nil && !$0.isConfirmed })
+    for name in ["컨택", "컨택 (좌투수 상대)", "컨택 (우투수 상대)"] {
+        check(places[FieldID(group: "타격", name: name)]!.reading == .calculated, name)
+    }
+    check(places[FieldID(group: "투구", name: "구위")]!.reading == .calculated)
+    check(catalog.fields.filter { $0.reading == .allowed }.count == 74)
     // By the same rules as tests/studio/live/fields.py, which met the game's own values.
     let expected = ProcessInfo.processInfo.environment["OOTP_TEST_SHOWN"]!.split(separator: ",").map { Int($0)! }
     check(expected.count == 1302)
@@ -1103,6 +1141,14 @@ struct SameNumbers: RandomNumberGenerator {
     }
     let line = text.split(whereSeparator: \.isNewline).map(String.init)
     let speed = line.first { $0.hasPrefix("주루,스피드,") }!
+    // Words that do not go together, or that nobody knows, open nothing.
+    check(FieldCatalog(csv: line[0] + "\n" + speed) != nil)
+    for (old, new) in [(",원값과 환산값", ",원값"), (",원값과 환산값", ",원값만"), (",원값과 환산값", ",읽기"),
+                       (",원값과 환산값", ","), (",확인: 일반식,", ",미확인,"), (",확인: 일반식,", ",확인: 새 식,"),
+                       (",원값,", ",계산값(저장됨),")] {
+        check(speed.contains(old) && FieldCatalog(csv: line[0] + "\n" + speed.replacingOccurrences(of: old, with: new)) == nil,
+              "\(old) \(new)")
+    }
     for bad in ["c2e", "0x", "0xzz"] {
         check(FieldCatalog(csv: line[0] + "\n" + speed.replacingOccurrences(of: "0xc2e", with: bad)) == nil, bad)
     }
@@ -1115,7 +1161,7 @@ struct SameNumbers: RandomNumberGenerator {
     choose(model, REGULAR)
     check(model.values?.position == 6 && model.age == 31 && model.refusal == nil)
     check(model.rows.map(\.id.name).prefix(4) == ["스피드", "도루 능력", "도루 시도율", "주루"])
-    check(model.rows.count == 10 && model.unreadCount == 5)
+    check(model.rows.count == 10 && model.uncertainCount == 5 && model.calculated.isEmpty)
     for (i, row) in model.rows.enumerated() where i < 4 {
         check(row.raw == Int(game_field(Int32(REGULAR), 1, UInt32(i))))
         check(row.shown == ShownFormula.general.shown(row.raw))
@@ -1126,6 +1172,21 @@ struct SameNumbers: RandomNumberGenerator {
     model.visibility = .open
     check(model.rows.count == 4)
     model.visibility = .all
+
+    // Power with its raw value and no converted one; contact not at all.
+    model.setTab(.batting)
+    settle(model)
+    let power = model.rows.first { $0.id.name == "파워" }!
+    check(model.rows.count == 22 && power.shown == nil && power.shownText == "미확인" && power.raw > 0)
+    check(model.rows.first { $0.id.name == "삼진 회피" }!.shownText != "미확인")
+    check(model.rows.first { $0.id.name == "타격 손" }.map { $0.shownText == "–" } != false)
+    check(model.calculated == ["컨택"] && model.uncertainCount == 10 && model.leavesOutPotential)
+    check(!model.rows.contains { $0.id.name.hasPrefix("컨택") || $0.id.name.contains("잠재") })
+    model.setTab(.pitching)
+    settle(model)
+    check(model.rows.count == 23 && model.calculated == ["구위"])
+    model.setTab(.running)
+    settle(model)
 
     // One player and one tab at a time; choosing what is chosen asks nothing.
     let before = game_field_requests()
@@ -1155,18 +1216,18 @@ struct SameNumbers: RandomNumberGenerator {
     check(model.rows[0].raw == raw + 3)
     check(!game_was_asked_on_main_thread())
 
-    // What the catalog no longer calls confirmed is not shown, whatever the host sends.
+    // What the catalog no longer allows to be read is not shown, whatever the host sends.
     let text = try! String(contentsOf: catalogURL, encoding: .utf8)
     let line = text.split(whereSeparator: \.isNewline).first { $0.hasPrefix("주루,스피드,") }!
     let doubted = FieldCatalog(csv: text.replacingOccurrences(
-        of: line, with: line.replacingOccurrences(of: ",확인,", with: ",추정,")))!
+        of: line, with: line.replacingOccurrences(of: ",원값과 환산값", with: ",안 함: 뜻 미확정")))!
     game_reset()
     let other = FieldModel(reader: FieldReader(ask: game_ask, fields: game_ask_fields, user: nil),
                            catalog: doubted)
     other.refresh()
     settle(other)
     choose(other, REGULAR)
-    check(other.values?.values.count == 10 && other.rows.count == 9 && other.unreadCount == 6)
+    check(other.values?.values.count == 10 && other.rows.count == 9 && other.uncertainCount == 6)
     check(!other.rows.contains { $0.id == .speed })
 }
 
@@ -1384,6 +1445,11 @@ struct SameNumbers: RandomNumberGenerator {
     show(other, "fields-start", width: 1180, height: 780, fields: model)
     choose(model, REGULAR)
     show(other, "fields-running", width: 1180, height: 780, fields: model)
+    model.setTab(.batting)
+    settle(model)
+    show(other, "fields-batting", width: 1180, height: 780, fields: model)
+    model.setTab(.running)
+    settle(model)
     show(other, "fields-dark", width: 1180, height: 780, dark: true, fields: model)
     choose(model, LONG_NAME)
     model.setTab(.fielding)
@@ -1635,6 +1701,7 @@ MainActor.assumeIsolated {
     testSplitJobs()
     testLifecycle()
     testFieldList()
+    testSplitApart()
     testFields()
     testSearchAfterChange()
     testFieldsInvalidation()

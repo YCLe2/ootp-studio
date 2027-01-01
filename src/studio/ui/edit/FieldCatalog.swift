@@ -34,8 +34,8 @@ struct EditField: Identifiable, Equatable {
                 short = "편집 미검증"
                 long = "값은 확인했지만 바꾸고 되돌리는 방법을 검증하지 않았습니다"
             case "부분 확인":
-                short = "부분 확인"
-                long = "내보낸 값과 일부만 맞아 뜻을 확정하지 못했습니다"
+                short = "환산 미확인"
+                long = "원값의 뜻은 알지만 화면 환산식과 바꾸는 방법을 검증하지 않았습니다"
             case "정적 근거만":
                 short = "대조 안 됨"
                 long = "게임 코드에서만 보았고 실제 값과 맞춰 보지 못했습니다"
@@ -46,15 +46,32 @@ struct EditField: Identifiable, Equatable {
         }
     }
 
+    /// What becomes of the stored value on a scale of the game's screens.
+    enum Conversion: Equatable {
+        case none, formula(ShownFormula)
+        /// Nobody has verified how, so nothing is calculated.
+        case unknown
+    }
+
+    /// Whether a real player's stored value may be shown. It needs a certain place and meaning,
+    /// not a known conversion, and has nothing to do with editing.
+    enum Reading: Equatable {
+        case allowed
+        /// Made from other abilities by the game.
+        case calculated
+        case uncertain
+        /// Certain, but of a kind that no screen shows yet.
+        case elsewhere
+    }
+
     let id: FieldID
     let isHidden: Bool
     /// Where the game keeps it in a player's record.
     let place: Int
     /// Its meaning was confirmed against values that the game exported.
     let isConfirmed: Bool
-    /// How the game turns the stored value into the shown one; nil if it does not, or if
-    /// nobody has verified how.
-    let formula: ShownFormula?
+    let conversion: Conversion
+    let reading: Reading
     let observed: ClosedRange<Int>?
     let support: Support
 
@@ -81,7 +98,8 @@ struct FieldCatalog {
         let places = Dictionary(head.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         guard let group = places["분류"], let name = places["필드"], let open = places["공개 구분"],
               let build = places["검증 빌드"], let seen = places["관찰 범위"],
-              let position = places["위치"], let compared = places["대조 방법"],
+              let position = places["위치"], let conversion = places["환산식"],
+              let reading = places["조회"], let stored = places["저장 구분"],
               let level = places["확인 수준"] else { return nil }
         var found: [EditField] = []
         var taken = Set<Int>()
@@ -100,12 +118,34 @@ struct FieldCatalog {
             } else {
                 support = .blocked(EditField.Block(level: line[level]))
             }
+            guard let converted = Self.conversion(line[conversion]),
+                  let readable = Self.reading(line[reading], converted),
+                  readable != .allowed || line[stored].hasPrefix("원값") else { return nil }
             found.append(EditField(id: id, isHidden: line[open] == "숨김", place: place,
                                    isConfirmed: isConfirmed,
-                                   formula: isConfirmed ? ShownFormula(rawValue: line[compared]) : nil,
+                                   conversion: converted, reading: readable,
                                    observed: Self.range(line[seen]), support: support))
         }
         fields = found
+    }
+
+    private static func conversion(_ text: String) -> EditField.Conversion? {
+        switch text {
+        case "해당 없음(값 그대로)": EditField.Conversion.none
+        case "미확인": .unknown
+        default: text.hasPrefix("확인: ") ? ShownFormula(rawValue: String(text.dropFirst(4))).map { .formula($0) } : nil
+        }
+    }
+
+    /// Nil for a word that is not known, and if it does not go with the conversion.
+    private static func reading(_ text: String, _ conversion: EditField.Conversion) -> EditField.Reading? {
+        switch (text, conversion) {
+        case ("원값", .none), ("원값만", .unknown), ("원값과 환산값", .formula): .allowed
+        case ("안 함: 계산값", _): .calculated
+        case ("안 함: 뜻 미확정", _): .uncertain
+        case ("안 함: 화면 없음", _): .elsewhere
+        default: nil
+        }
     }
 
     init?(at url: URL?) {

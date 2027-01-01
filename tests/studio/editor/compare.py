@@ -46,6 +46,22 @@ for text in ("x", "nan", "inf"):
 assert tag(SAME + [(3, 4)]) == "어긋남"
 assert tag(SAME + [(3, 4), (0, "")]) == "어긋남"
 
+# An observation is added; one of the same name is never replaced.
+with tempfile.TemporaryDirectory() as folder:
+    path = pathlib.Path(folder) / "seen.csv"
+    path.write_text("관찰,필드,대조 결과\n첫째,가,값 일치\n", encoding="utf-8")
+    fields.record(path, "둘째", [{"필드": "가", "대조 결과": "어긋남", "위치": "0x1"}])
+    both = path.read_text(encoding="utf-8")
+    assert both == "관찰,필드,대조 결과\n첫째,가,값 일치\n둘째,가,어긋남\n"
+    for name in ("첫째", "둘째", " "):
+        try:
+            fields.record(path, name, [{"필드": "가", "대조 결과": "식 일치"}])
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(name)
+    assert path.read_text(encoding="utf-8") == both
+
 # The same shown value each time is not enough: the order must hold as well.
 assert tag([(n % 3, (10, 30, 20)[n % 3]) for n in range(200)], "능력치식") == "어긋남"
 assert result([(n % 3, (10, 20, 20)[n % 3]) for n in range(200)], "능력치식")[0] == \
