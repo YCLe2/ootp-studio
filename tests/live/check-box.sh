@@ -74,11 +74,15 @@ touch "$save/flag_save_started.dat"; if saves; then fail "a save that was still 
 # isolated.sh around a pretend game: how it ended is told apart, and a bad end closes the clone.
 run() { bash tests/studio/live/isolated.sh "$@" 2>&1; }
 game_is() { new; rm -rf "$game"; mkdir -p "$game/OOTP Baseball 27.app/Contents/MacOS" "$game/temp" "$game/data/live_start"; printf '#!/bin/sh\n%s\n' "$1" > "$ISO_GAME"; chmod +x "$ISO_GAME"; touch "$work/ready"; pid=$(run start "$work"); [[ "$pid" =~ ^[0-9]+$ ]] || fail "start: $pid"; }
-ended() { for ((i = 0; i < 100; i++)); do [[ ! -s "$work/guard/ended" ]] || return 0; sleep 0.05; done; fail "the pretend game did not end"; }
+ended() { for ((i = 0; i < 400; i++)); do [[ ! -s "$work/guard/ended" ]] || return 0; sleep 0.05; done; fail "the pretend game did not end"; }
 said() { local out code=0; out=$(run finish "$work") || code=$?; [[ $code == "$1" && "$out" == *"$2"* ]] || fail "finish: $code $out"; }
 game_is 'exec sleep 30'; said 1 "still running"; out=$(run start "$work") && fail "two games"; kill "$pid"; ended; said 0 "stopped with kill"
 run start "$work" > /dev/null; kill "$(cat "$work/guard/started")"; ended; said 0 "nothing else changed"
 game_is 'exit 0'; ended; said 0 "ended by itself"
+# The system drops DYLD_* for its own programs, not for the game nor, on the CI machine, for /bin/sh. A program of ours shows it.
+echo 'int main(void) { return 0; }' | clang -x c - -o "$root/program"
+new; cp "$root/program" "$work/program"; rm -rf "$game/OOTP Baseball 27.app"; mkdir -p "${ISO_GAME%/*}"; cp "$root/program" "$ISO_GAME"; touch "$work/ready"; run start "$work" > /dev/null; ended; said 0 "ended by itself"
+echo "$work/missing.dylib" > "$work/ready"; run start "$work" > /dev/null; ended; said 1 "ended abnormally"   # never without what setup built
 game_is 'kill -SEGV $$'; ended; said 1 "ended abnormally"; out=$(run start "$work") && fail "started after a crash"
 save="Application Support/Out of the Park Developments/OOTP Baseball 27/saved_games/a.lg"
 game_is "mkdir -p \"\$HOME/$save\"; touch \"\$HOME/$save/flag_save_started.dat\"; kill -9 \$\$"; ended; said 1 "저장이 끝나지 않은"

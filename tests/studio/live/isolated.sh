@@ -44,7 +44,7 @@ setup)
         -dynamiclib tests/studio/live/fields.c -o "$work/fields.dylib"
     clang -arch x86_64 -std=c11 -Wall -Wextra -Werror -pedantic \
         -dynamiclib tests/studio/live/progress.c -o "$work/progress.dylib"
-    touch "$work/ready"
+    echo "$work/host.dylib:$work/load.dylib:$work/fields.dylib" > "$work/ready" # what start puts into the game
     ;;
 start)
     [[ -f $work/ready ]] || { echo "run setup first" >&2; exit 1; }
@@ -52,12 +52,13 @@ start)
     python3 -I tests/live/box.py saves "$work"
     python3 -I tests/live/box.py record "$work" "$HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
     rm -f "$work/guard/ended"; touch "$work/guard/started"
-    ISO_HOME=$work/home
+    ISO_HOME=$work/home; libraries=$(cat "$work/ready")
+    libraries=$libraries${OOTP_TEST_PROGRESS:+:$work/progress.dylib}
     cd "$ISO_HOME/Library/Application Support/Steam/steamapps/common/Out of the Park Baseball 27"
     (
     box_exec "$work" SteamAppId=4045750 SteamGameId=4045750 OOTP_STUDIO_SOCKET="$socket" \
         OOTP_TEST_LOAD="$work/load" \
-        DYLD_INSERT_LIBRARIES="$work/host.dylib:$work/load.dylib:$work/fields.dylib${OOTP_TEST_PROGRESS:+:$work/progress.dylib}" \
+        ${libraries:+DYLD_INSERT_LIBRARIES="$libraries"} \
         "$ISO_HOME/Library/Application Support/OOTP27 Editor/game/OOTP Baseball 27.app/Contents/MacOS/OOTP Baseball 27" \
         >> "$work/game.log" 2>&1 < /dev/null &
     game=$!; echo $game > "$work/guard/started"
