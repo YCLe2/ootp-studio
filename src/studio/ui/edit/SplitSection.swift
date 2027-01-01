@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Above the batting fields: the four values of one ability together. One of them can be
-/// entered, and the others show what they would become. There is nothing to apply.
+/// entered, and the others show what they would become. They are applied to the made-up player
+/// together or not at all. Nothing here knows a game.
 struct SplitSection: View {
     @ObservedObject var model: EditModel
     let subject: EditSubject
@@ -12,7 +13,7 @@ struct SplitSection: View {
         let state = model.splitState
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("좌우 능력치 미리보기").font(.callout.bold())
+                Text("좌우 능력치").font(.callout.bold()).fixedSize()
                 Picker("능력치", selection: $model.splitName) {
                     ForEach(SplitAbility.names, id: \.self) { Text($0) }
                 }
@@ -20,6 +21,10 @@ struct SplitSection: View {
                 Spacer(minLength: 0)
                 Button("지우기") { model.clearSplit() }.controlSize(.small)
                     .disabled(model.splitEntry == nil).help("입력한 값을 지웁니다")
+                Button("모의 적용") { model.applySplitToMock() }.controlSize(.small)
+                    .disabled(!model.canApplySplit)
+                    .accessibilityLabel("\(model.splitName) 네 값을 한 작업으로 모의 적용")
+                    .help("지어낸 선수의 네 값을 한 작업으로 함께 바꿉니다")
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 3)
             ForEach(SplitAbility.Part.allCases) { part in
@@ -30,8 +35,9 @@ struct SplitSection: View {
             Text(Self.ratioMeaning).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16).padding(.top, 2)
-            Text("모의 계산만 하며 적용하지 않습니다. 1~600은 계산식을 확인한 범위이고, 게임의 실제 상한은 확인하지 못했습니다.")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text("네 값을 한 작업으로 지어낸 선수에게만 적용합니다. 1~600은 계산식을 확인한 범위이고, 게임의 실제 상한은 확인하지 못했습니다.")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 8)
             Divider()
         }

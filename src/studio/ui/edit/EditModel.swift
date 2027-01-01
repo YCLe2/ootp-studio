@@ -21,14 +21,59 @@ struct FieldChange: Equatable, Identifiable {
     var difference: Int { after - before }
 }
 
-/// One unit that is applied and undone as a whole. Values that only make sense together,
-/// such as an ability and its two sides, will be several changes in one job.
+/// An ability with both sides and the ratio, as the four values were and as they become.
+struct SplitChange: Equatable {
+    let name: String
+    let before: SplitAbility
+    let after: SplitAbility
+}
+
+/// One unit that is applied and undone as a whole: one field, or the four values of an ability,
+/// which only make sense together.
 struct EditJob: Equatable, Identifiable {
+    enum Content: Equatable {
+        case field(FieldChange)
+        case split(SplitChange)
+    }
+
     let id: Int
     let subject: Int
-    let changes: [FieldChange]
+    let content: Content
     let date: UInt32
     var isUndone = false
+
+    /// Also those fields that came out the same: they were part of it.
+    var fields: Set<FieldID> {
+        switch content {
+        case .field(let change): [change.field]
+        case .split(let change): Set(SplitAbility.fields(change.name).map(\.id))
+        }
+    }
+}
+
+extension EditSubject {
+    /// The subject with all that the job changed put in, or taken back; nil, and so nothing at
+    /// all, if any of it is not what the job found or left there. Undoing calculates nothing.
+    func with(_ content: EditJob.Content, undo: Bool = false) -> EditSubject? {
+        var new = self
+        switch content {
+        case .field(let change):
+            let (from, to) = undo ? (change.after, change.before) : (change.before, change.after)
+            guard values[change.field] == from else { return nil }
+            new.values[change.field] = to
+        case .split(let change):
+            let (from, to) = undo ? (change.after, change.before) : (change.before, change.after)
+            guard holds(from, change.name) else { return nil }
+            new.splits[change.name] = to
+            for (part, id) in SplitAbility.fields(change.name) { new.values[id] = Int(to[part]) }
+        }
+        return new
+    }
+
+    /// All four, and the same in the table.
+    func holds(_ ability: SplitAbility, _ name: String) -> Bool {
+        splits[name] == ability && SplitAbility.fields(name).allSatisfy { values[$0.id] == Int(ability[$0.part]) }
+    }
 }
 
 enum Entry: Equatable {
@@ -173,18 +218,22 @@ final class EditModel: ObservableObject {
 
     /// Into the made-up values, one job for each field as no two depend on each other yet.
     func applyToMock() {
-        guard canApply, let selected,
-              let place = subjects.firstIndex(where: { $0.id == selected.id }) else { return }
-        for change in changes(selected) {
-            subjects[place].values[change.field] = change.after
-            jobs.append(EditJob(id: (jobs.last?.id ?? 0) + 1, subject: selected.id,
-                                changes: [change], date: date))
-        }
+        guard canApply, let selected else { return }
+        for change in changes(selected) { apply(.field(change), to: selected.id) }
         typed[selected.id] = nil
         undoing = nil
     }
 
-    // MARK: Previewing both sides of an ability
+    /// All of it in one step, with its record, or nothing.
+    @discardableResult private func apply(_ content: EditJob.Content, to id: Int) -> Bool {
+        guard let place = subjects.firstIndex(where: { $0.id == id }),
+              let new = subjects[place].with(content) else { return false }
+        subjects[place] = new
+        jobs.append(EditJob(id: (jobs.last?.id ?? 0) + 1, subject: id, content: content, date: date))
+        return true
+    }
+
+    // MARK: Both sides of an ability
 
     struct SplitEntry: Equatable {
         let part: SplitAbility.Part
@@ -223,12 +272,25 @@ final class EditModel: ObservableObject {
         return Double(text)
     }
 
-    /// Nothing of this is ever put into the values, also not the made-up ones.
+    /// The four values shown in the preview, into the made-up player as one job.
+    func applySplitToMock() {
+        guard let selected, let now = selected.splits[splitName], case .preview(let preview) = splitState,
+              apply(.split(SplitChange(name: splitName, before: now, after: preview.after)), to: selected.id)
+        else { return }
+        clearSplit()
+        undoing = nil
+    }
+
+    var canApplySplit: Bool { if case .preview = splitState { true } else { false } }
+
     var splitState: SplitState {
         guard let selected else { return .unavailable("선수를 선택하세요") }
         guard let now = selected.splits[splitName] else {
             return .unavailable(selected.position.hasSuffix("투수")
                 ? "투수는 좌우 가중치가 달라 계산하지 않습니다" : "이 선수의 좌우 값이 없습니다")
+        }
+        guard selected.holds(now, splitName) else {
+            return .unavailable("표의 값과 좌우 값이 서로 다릅니다")
         }
         guard let splitEntry else { return .empty }
         guard let asked = splitAsked else {
@@ -249,14 +311,13 @@ final class EditModel: ObservableObject {
         guard let subject = subjects.first(where: { $0.id == job.subject }) else {
             return "선수 없음"
         }
-        let fields = Set(job.changes.map(\.field))
         if let later = jobs.last(where: {
             $0.id > job.id && $0.subject == job.subject && !$0.isUndone &&
-                !fields.isDisjoint(with: $0.changes.map(\.field))
+                !job.fields.isDisjoint(with: $0.fields)
         }) {
             return "\(later.id)번 먼저 복구"
         }
-        guard job.changes.allSatisfy({ subject.values[$0.field] == $0.after }) else {
+        guard subject.with(job.content, undo: true) != nil else {
             return "그 뒤에 값이 바뀜"
         }
         return nil
@@ -276,8 +337,10 @@ final class EditModel: ObservableObject {
     func undoInMock() {
         guard let job = undoingJob, obstacle(job) == nil,
               let place = subjects.firstIndex(where: { $0.id == job.subject }),
-              let number = jobs.firstIndex(of: job) else { return }
-        for change in job.changes { subjects[place].values[change.field] = change.before }
+              let number = jobs.firstIndex(of: job),
+              let old = subjects[place].with(job.content, undo: true) else { return }
+        subjects[place] = old
+        clearSplit() // it was typed for the values that are gone
         jobs[number].isUndone = true
         undoing = nil
     }

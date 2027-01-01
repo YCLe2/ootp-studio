@@ -662,7 +662,7 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     editor.step(1)
     editor.previewUndo(editor.jobs[2]) // also from another player
     check(editor.selected?.name == "박서진" && editor.undoing == 3 && value(editor, .workEthic) == 100)
-    check(EditText.line(editor.undoingJob!.changes[0], undo: true) == "성실성 100 → 50 (−50)")
+    check(EditText.lines(editor.undoingJob!, undo: true) == ["성실성 100 → 50 (−50)"])
     editor.cancelUndo()
     editor.undoInMock()
     check(value(editor, .workEthic) == 100 && !editor.jobs[2].isUndone)
@@ -776,7 +776,7 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
     let odd = SplitAbility(overall: now.overall, left: now.left, right: now.right, ratio: now.ratio * 1.2)
     check((try? odd.changing(.overall, to: 300)) == nil)
 
-    // It is a preview: nothing to apply, no job, no value changed, no mark at the player.
+    // A preview alone changes nothing, and the table's own button has nothing to do with it.
     editor.setSplit("300", .overall)
     check(!editor.canApply && !editor.hasEntries(editor.selected!))
     editor.applyToMock()
@@ -800,6 +800,156 @@ let catalogURL = URL(fileURLWithPath: "src/studio/editor/catalog/fields.csv")
         } else {
             check(preview() != nil && subject.splits.count == 5, subject.name)
         }
+    }
+}
+
+/// Four values, one job: all of it or nothing, and back to exactly what was recorded.
+@MainActor func testSplitJobs() {
+    let editor = openEditor()
+    editor.tab = .batting
+    let start = editor.subjects
+    func now(_ name: String) -> SplitAbility { editor.selected!.splits[name]! }
+    func undo(_ number: Int) {
+        editor.previewUndo(editor.jobs[number])
+        editor.undoInMock()
+    }
+    // Nothing is applied without a preview.
+    for (text, part) in [("", SplitAbility.Part.left), ("0", .overall), ("601", .right), ("600", .overall), ("1", .overall),
+                         ("0", .ratio), ("0.000000", .ratio), ("99999", .ratio), ("0.0001", .ratio), ("x", .left),
+                         ("\(now("파워").overall)", .overall)] {
+        editor.setSplit(text, part)
+        check(!editor.canApplySplit, "\(text) \(part)")
+        editor.applySplitToMock()
+        check(editor.jobs.isEmpty && editor.subjects == start, "\(text) \(part)")
+    }
+
+    // One job for the four, in the ability and in the table, and nothing else of anybody.
+    editor.setSplit("300", .overall)
+    guard case .preview(let preview) = editor.splitState else { return check(false) }
+    editor.applySplitToMock()
+    check(editor.jobs.count == 1 && now("파워") == preview.after && editor.splitEntry == nil)
+    check(editor.jobs[0].content == .split(SplitChange(name: "파워", before: start[0].splits["파워"]!, after: preview.after)))
+    for (part, id) in SplitAbility.fields("파워") { check(editor.selected!.values[id] == Int(preview.after[part]), id.name) }
+    var same = editor.subjects
+    same[0].splits["파워"] = start[0].splits["파워"]
+    for (_, id) in SplitAbility.fields("파워") { same[0].values[id] = start[0].values[id] }
+    check(same == start)
+    check(EditText.lines(editor.jobs[0]).count == 5 && EditText.lines(editor.jobs[0]).last == "좌우 비율 0.700 유지")
+    editor.applySplitToMock() // pressed twice
+    check(editor.jobs.count == 1)
+
+    // A second one on the same ability comes first when undoing; another ability or a field
+    // does not stand in the way. What is being typed goes when the values under it change.
+    editor.setSplit("0.7001", .ratio)
+    editor.applySplitToMock()
+    check(editor.jobs.count == 2 && now("파워").ratio == 0.7001)
+    editor.splitName = "갭"
+    editor.setSplit("310", .left)
+    editor.applySplitToMock()
+    editor.setText("50", .speed)
+    editor.applyToMock()
+    check(editor.jobs.count == 4 && editor.obstacle(editor.jobs[0]) == "2번 먼저 복구")
+    undo(0)
+    check(!editor.jobs[0].isUndone && now("파워").ratio == 0.7001)
+    editor.splitName = "파워"
+    editor.setSplit("200", .overall)
+    undo(1)
+    check(editor.splitEntry == nil && now("파워") == preview.after)
+    undo(0)
+    check(now("파워") == start[0].splits["파워"]! && now("갭").left == 310 && editor.selected!.values[.speed] == 50)
+    undo(0) // already undone
+    undo(2)
+    undo(3)
+    check(editor.subjects == start && editor.jobs.allSatisfy(\.isUndone))
+
+    // Long chains on all abilities: each step back is exactly the state before, to the last bit
+    // of the ratio, although calculating it again would not always give that.
+    var random = SameNumbers(seed: 12), differs = 0, rounded = 0, applied = 0
+    for _ in 0..<40 {
+        let chain = openEditor()
+        chain.tab = .batting
+        chain.step(Int.random(in: 0...2, using: &random))
+        var states = [chain.subjects]
+        for _ in 0..<30 {
+            chain.splitName = SplitAbility.names.randomElement(using: &random)!
+            let part = SplitAbility.Part.allCases.randomElement(using: &random)!
+            chain.setSplit(part == .ratio ? RatioText.text(Double.random(in: 0.2...3, using: &random), decimals: 6)
+                : "\(Int.random(in: 0...620, using: &random))", part)
+            let before = chain.selected!.splits[chain.splitName]!
+            guard case .preview(let shown) = chain.splitState else {
+                chain.applySplitToMock()
+                check(chain.subjects == states.last! && chain.jobs.count == states.count - 1)
+                continue
+            }
+            chain.applySplitToMock()
+            check(chain.selected!.holds(shown.after, chain.splitName) && chain.jobs.count == states.count)
+            states.append(chain.subjects)
+            applied += 1
+            if shown.rounding != 0 { rounded += 1 }
+            if (try? shown.after.changing(part, to: before[part]).after) != before { differs += 1 }
+        }
+        for number in stride(from: chain.jobs.count - 1, through: 0, by: -1) {
+            check(chain.obstacle(chain.jobs[number]) == nil)
+            chain.previewUndo(chain.jobs[number])
+            chain.undoInMock()
+            check(chain.subjects == states[number], "\(number)")
+        }
+        check(chain.subjects == start)
+    }
+    check(applied > 300 && rounded > 20 && differs > 20, "\(applied) \(rounded) \(differs)")
+
+    // If any one of the four, or the table, is not what the job left, nothing of it goes back.
+    let before = start[0].splits["파워"]!, after = preview.after
+    let content = EditJob.Content.split(SplitChange(name: "파워", before: before, after: after))
+    let done = start[0].with(content)!
+    check(done.with(content, undo: true) == start[0] && done.with(content) == nil && start[0].with(content, undo: true) == nil)
+    let spoils: [(inout EditSubject) -> Void] = [
+        { $0.splits["파워"]!.overall += 1 }, { $0.splits["파워"]!.left += 1 }, { $0.splits["파워"]!.right -= 1 },
+        { $0.splits["파워"]!.ratio = $0.splits["파워"]!.ratio.nextUp }, { $0.splits["파워"] = nil },
+        { $0.values[SplitAbility.fields("파워")[0].id]! += 1 }, { $0.values[SplitAbility.fields("파워")[1].id]! += 1 },
+        { $0.values[SplitAbility.fields("파워")[2].id] = nil }]
+    for (number, spoil) in spoils.enumerated() {
+        var old = start[0], new = done
+        spoil(&old)
+        spoil(&new)
+        check(old.with(content) == nil && new.with(content, undo: true) == nil, "\(number)")
+        let other = EditModel(catalog: editor.catalog, subjects: [old], date: editor.date)
+        other.setSplit("300", .overall)
+        check(other.canApplySplit == (number == 3), "\(number)") // and no button that does nothing
+        other.applySplitToMock()
+        // The table has no ratio, so that one alone is simply another player's.
+        check(other.jobs.isEmpty == (number != 3) && (number == 3 || other.subjects == [old]), "\(number)")
+    }
+    // A stored zero is no ability to calculate with.
+    var none = start[0]
+    none.splits["파워"] = SplitAbility(overall: 0, left: 0, right: 0, ratio: 0)
+    for (_, id) in SplitAbility.fields("파워") { none.values[id] = 0 }
+    let zero = EditModel(catalog: editor.catalog, subjects: [none], date: editor.date)
+    for part in SplitAbility.Part.allCases {
+        zero.setSplit(part == .ratio ? "1" : "300", part)
+        check(!zero.canApplySplit)
+        zero.applySplitToMock()
+    }
+    check(zero.subjects == [none] && zero.jobs.isEmpty)
+    // Pitchers, and the player whose values do not follow the rule.
+    for subject in start where subject.splits.isEmpty || subject.name == "서한결" {
+        editor.selection = subject.id
+        editor.setSplit("300", .overall)
+        editor.applySplitToMock()
+        check(editor.subjects == start && editor.jobs.count == 4, subject.name)
+    }
+}
+
+/// The same numbers at every run.
+struct SameNumbers: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }
 
@@ -1443,6 +1593,18 @@ final class TestWindow: NSWindow {
     other.setSplit("1.0", .ratio)
     other.setSplit("1.234567", .ratio)
     show(model, "splits-ratio-smallest", width: 960, height: 600, editor: other)
+    other.applySplitToMock()
+    other.splitName = "갭"
+    other.setSplit("300", .overall)
+    other.applySplitToMock()
+    show(model, "splits-applied", width: 1180, height: 780, editor: other)
+    other.previewUndo(other.jobs[0])
+    show(model, "splits-undo", width: 1180, height: 780, editor: other)
+    show(model, "splits-undo-smallest", width: 960, height: 600, dark: true, editor: other)
+    other.undoInMock()
+    other.previewUndo(other.jobs[1])
+    other.undoInMock()
+    other.splitName = "파워"
     other.setSplit("590", .overall)
     show(model, "splits-refused", width: 1180, height: 780, editor: other)
     other.step(3)
@@ -1470,6 +1632,7 @@ MainActor.assumeIsolated {
     testSplits()
     testRatioText()
     testSplitPreview()
+    testSplitJobs()
     testLifecycle()
     testFieldList()
     testFields()
