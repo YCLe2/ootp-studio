@@ -121,9 +121,11 @@ def save_list(work):
     for path in sorted(root.glob("*.lg")):
         if path.is_symlink() or not path.is_dir():
             raise Refused(f"세이브가 폴더가 아님: {path.name}")
-        files = {name: entry for name, entry in listing(path).items()
+        all_files = listing(path)
+        files = {name: entry for name, entry in all_files.items()
                  if name.split("/")[0] != "temp" and entry[0] != stat.S_IFDIR}
-        found[path.name] = {"folder": path.stat().st_ino, "files": files}
+        found[path.name] = {"folder": path.stat().st_ino, "files": files,
+                            "empty": all_files == {"temp": [stat.S_IFDIR]}}
     return found
 
 
@@ -141,7 +143,8 @@ def unfinished(files):
 
 
 def compare_saves(work, before, saved):
-    """Yields what is wrong. A new save is none of it, and is only said."""
+    """Yields what is wrong. A new save is none of it, and is only said. Nor is a new folder with
+    nothing but an empty temp in it: the game makes one on its way out of the start screen."""
     now = save_list(work)
     if before is not None and now is None:
         yield "saved_games 폴더가 없어짐"
@@ -167,7 +170,9 @@ def compare_saves(work, before, saved):
             yield f"저장하지 않은 세이브가 바뀜: {name} ({', '.join(sorted(changed)[:5])})"
     for name, new in now.items():
         if name not in before:
-            print(f"새 세이브: {name}")
+            print(f"빈 세이브 폴더가 생김: {name}" if new["empty"] else f"새 세이브: {name}")
+        if new["empty"] and name not in saved:
+            continue # one that was a save before has changed, which is said above
         if why := unfinished(new["files"]):
             yield f"{why}: {name}"
 
@@ -211,7 +216,7 @@ def compare(work, saved):
 
 def saves(work):
     bad = [f"{why}: {name}" for name, save in (save_list(work) or {}).items()
-           if (why := unfinished(save["files"]))]
+           if not save["empty"] and (why := unfinished(save["files"]))]
     if bad:
         raise Refused("\n".join(bad))
 

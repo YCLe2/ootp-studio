@@ -8,9 +8,9 @@
 #                              after the game has ended: how it ended, whether the game's files changed
 #                              and whether each save is as it was. Name the saves the test saved on purpose.
 #                              No new start before. What fails here once is never started again.
-# Stop it with "kill <PID>" when no save is being written. The game's own Quit empties its temp
-# folder, which in an old clone was the game's folder (plan/02-pipeline/isolation.txt). The
-# clone is now made so that it cannot be, but that was not tried with the real game yet.
+# Stop it with "kill <PID>" when no save is being written, or with the game's own Quit. That
+# empties its temp folder, which in an old clone was the game's folder; in this one it is the
+# clone's cache folder, as tried with the real game (plan/02-pipeline/isolation.txt).
 # Advancing days can earn achievements, and the game sends those to the Steam account that
 # is signed in on this Mac. Ask before a test that plays days.
 # On top of isolate.sh the internet is refused. Only this Mac's own addresses and

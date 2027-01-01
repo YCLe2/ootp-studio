@@ -102,10 +102,18 @@ differs "바뀜: a.lg (world.dat)"
 # A new save beside the old ones is fine, also when it is not named; one that is not finished is not.
 kept; fill "$all/n.lg" 1; same; [[ $(cat "$root/said") == "새 세이브: n.lg" ]] || fail "$(cat "$root/said")"; rm "$all/n.lg/teams.dat"; differs "핵심 파일이 없거나 빈 세이브: teams.dat: n.lg"
 kept; fill "$all/n.lg" 1; rm -r "$save"; differs "기존 세이브가 없어짐: a.lg"   # new and gone at once
+# The game makes a folder with an empty temp when it leaves the start screen. Nothing more may be in it,
+# and it is no excuse for a save that was there.
+kept; mkdir -p "$all/n.lg/temp"; same; [[ $(cat "$root/said") == "빈 세이브 폴더가 생김: n.lg" ]] || fail "$(cat "$root/said")"; saves || fail "an empty save folder"
+echo x > "$all/n.lg/temp/x"; differs "저장이 끝나지 않은 세이브: n.lg"; if saves; then fail "a file in temp"; fi
+rm "$all/n.lg/temp/x"; mkdir "$all/n.lg/news"; differs "저장이 끝나지 않은 세이브: n.lg"
+kept; mkdir -p "$all/n.lg/temp"; rm -r "$save"; mkdir -p "$save/temp"; differs "다른 것이 생김: a.lg"
+kept; find "$save" -type f -delete; rm -r "$save/news"; differs "저장하지 않은 세이브가 바뀜: a.lg"
 # Saved on purpose: only the one that was named, and only if it is whole.
 kept; sleep 0.01; fill "$save" 2; differs "저장하지 않은 세이브가 바뀜: a.lg"; same a.lg
 named() { local said; if said=$(python3 -I tests/live/box.py compare "$work" a.lg 2>&1); then fail "not noticed: $1"; fi; [[ "$said" == *"$1"* ]] || fail "$said"; }
 rm "$save/retired.dat"; named "핵심 파일이 없거나 빈 세이브: retired.dat: a.lg"
+kept; find "$save" -type f -delete; rm -r "$save/news"; named "저장이 끝나지 않은 세이브: a.lg"
 kept; named "저장되지 않음: a.lg"; rm -r "$save"; named "저장했다는 세이브가 없음: a.lg"
 kept; sleep 0.01; fill "$save" 2; touch "$save/flag_save_started.dat"; named "저장이 끝나지 않은"
 
